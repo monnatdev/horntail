@@ -544,7 +544,7 @@ function hashPin(mid, pin) { // demo-grade only (not real security)
 const priceIn = (db, id) => { const p = db.prices && db.prices[id]; return p != null ? Number(p) : defaultPrice(id); };
 const jobOk = (item, job) => !item.jobs || item.jobs.includes(job);
 const MAX_BOOK = 3;   // bookings per member per party (total price ≤ points)
-const GROUP_SIZE = 6, MAX_GROUPS = 5;   // in-game parties inside one run (loot/points are shared by the whole run)
+const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot/points are shared by the whole run)
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
 const groupOf = (p, mid) => (p.slots && p.slots[mid]) || 1;
 const groupMembers = (p, g) => keys(p.members).filter(id => groupOf(p, id) === g).sort((a, b) => p.members[a] - p.members[b]);
