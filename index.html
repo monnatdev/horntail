@@ -658,7 +658,9 @@ const addLog = (root, entry) => { root.log = root.log || {}; const id = newId('l
 const ADMIN_IDS = ['m19', 'm16'];
 const isAdmin = mid => ADMIN_IDS.includes(mid);
 const adminCheck = actorId => { if (!isAdmin(actorId)) throw new UErr('แอดมินเท่านั้นที่ทำได้'); };
-const ownerCheck = (p, actorId) => { if (!p) throw new UErr('ไม่พบตี้นี้'); if (p.createdBy !== actorId) throw new UErr('คนเปิดตี้เท่านั้นที่กดได้'); };
+// opener or admin can manage any party
+const canManage = (p, mid) => !!mid && !!p && (p.createdBy === mid || isAdmin(mid));
+const ownerCheck = (p, actorId) => { if (!p) throw new UErr('ไม่พบตี้นี้'); if (!canManage(p, actorId)) throw new UErr('คนเปิดตี้เท่านั้นที่กดได้'); };
 const Api = {
   async resetDemo() { await backend.set('', seedData()); },
 
@@ -722,7 +724,7 @@ const Api = {
     await backend.transaction('', root => {
       const p = root.parties && root.parties[pid];
       if (!p || !p.members || !p.members[mid]) throw new UErr('ไม่พบคนนี้ในตี้');
-      const isOwner = p.createdBy === actorId;
+      const isOwner = canManage(p, actorId);
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว');
       if (!p.locked) { if (actorId !== mid && !isOwner) throw new UErr('ย้ายได้แค่ตัวเอง'); }
       else if (!isOwner) throw new UErr('ปิดจองแล้ว คนเปิดตี้เท่านั้นที่ย้ายคนได้');
@@ -766,7 +768,7 @@ const Api = {
   async setLeader(pid, g, mid, actorId) {
     await backend.transaction(`parties/${pid}`, p => {
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว');
-      const isOwner = p.createdBy === actorId, cur = leaderOf(p, g);
+      const isOwner = canManage(p, actorId), cur = leaderOf(p, g);
       if (mid && (!p.members || !p.members[mid] || groupOf(p, mid) !== g)) throw new UErr('คนนี้ไม่ได้อยู่ปาร์ตี้นี้');
       if (!isOwner) {
         if (mid && (mid !== actorId || cur)) throw new UErr(cur ? 'ปาร์ตี้นี้มีหัวตี้ย่อยแล้ว' : 'ตั้งได้แค่ตัวเอง');
@@ -833,7 +835,7 @@ const Api = {
   async reserveLeave(pid, mid, actorId) {
     await backend.transaction(`parties/${pid}`, p => {
       if (!p) throw new UErr('ไม่พบตี้นี้');
-      if (actorId !== mid && p.createdBy !== actorId) throw new UErr('ถอนได้แค่ชื่อตัวเอง');
+      if (actorId !== mid && !canManage(p, actorId)) throw new UErr('ถอนได้แค่ชื่อตัวเอง');
       if (p.reserves) delete p.reserves[mid]; return p;
     });
   },
@@ -1439,7 +1441,7 @@ function rosterHtml(p, m, isOwner) {
       if (live && lead === id && (isOwner || mine)) acts.push(`<button class="btn btn-outline btn-sm" data-act="lead-clear" data-g="${g}">เลิกเป็นหัวตี้ย่อย</button>`);
       if (isOwner && open && id !== p.createdBy) acts.push(`<button class="btn btn-outline-red btn-sm" data-act="kick" data-id="${id}">เอาออก</button>`);
       if (isOwner && live && p.locked && id !== p.createdBy) acts.push(`<button class="btn btn-outline-red btn-sm" data-act="absent" data-id="${id}">ลาขาด</button>`);
-      if (!isOwner && mine && open) acts.push(`<button class="btn btn-outline-red btn-sm" data-act="leave">ออกจากตี้</button>`);
+      if (mine && open && id !== p.createdBy) acts.push(`<button class="btn btn-outline-red btn-sm" data-act="leave">ออกจากตี้</button>`);
       const bookState = open ? (bk.length ? 'booked' : 'unbooked') : '';
       return `<div class="mem ${mine ? 'me' : ''} ${lead === id ? 'is-lead' : ''} ${bookState}"><div class="mem-main">${seatNo ? `<span class="seat-no">${seatNo}</span>` : ''}${lead === id ? '<span title="หัวตี้ย่อย">👑</span> ' : ''}<b>${esc(nameOf(id))}</b> <span class="muted">· ${esc(mm ? mm.job : '')}</span>${id === p.createdBy ? ' <span class="pill blue">คนเปิดตี้</span>' : ''}</div>
         <div class="mem-pts">${mm ? mm.points : 0}<small> แต้ม</small></div>
@@ -1480,7 +1482,7 @@ function reserveHtml(p, m, isOwner) {
 function viewParty(r) {
   const p = DB.parties[r.pid];
   if (!p) return `<h1>ไม่เจอตี้นี้</h1><p class="lead">ตี้นี้อาจถูกยกเลิกไปแล้ว หรือลิงก์ผิด ลองขอลิงก์ใหม่จากคนเปิดตี้</p><button class="btn btn-primary btn-block" data-act="home">กลับหน้าแรก</button>`;
-  const m = me(), isMember = m && p.members[m.id], isOwner = m && p.createdBy === m.id;
+  const m = me(), isMember = m && p.members[m.id], isOwner = m && canManage(p, m.id);
   const memberIds = keys(p.members).sort((a, b) => p.members[a] - p.members[b]);
   let h = `<h1>${esc(partyName(p.id))}</h1><p class="lead">${partyStatus(p)} · ${p.imported ? 'นำเข้าจากระบบเก่า' : esc(nameOf(p.createdBy)) + ' เป็นคนเปิด'} · ${memberIds.length} คน</p>${partyInfo(p) ? `<div class="party-info">${partyInfo(p)}</div>` : ''}`;
 
@@ -1689,7 +1691,7 @@ function viewResult(r) {
   if (!p) return `<h1>ไม่เจอตี้นี้</h1>`;
   const back = `<button class="btn btn-outline btn-block mt" data-act="go" data-to="#${p.id}">กลับไปหน้าตี้</button>`;
   if (!me()) return `<h1>บันทึกผล</h1><button class="btn btn-primary btn-lg btn-block" data-act="login">เลือกชื่อก่อน</button>${back}`;
-  if (p.createdBy !== meId()) return `<h1>บันทึกผล</h1><div class="card red">คนเปิดตี้ (${esc(nameOf(p.createdBy))}) เท่านั้นที่บันทึกผลได้</div>${back}`;
+  if (!canManage(p, meId())) return `<h1>บันทึกผล</h1><div class="card red">คนเปิดตี้ (${esc(nameOf(p.createdBy))}) เท่านั้นที่บันทึกผลได้</div>${back}`;
   if (p.status === 'done') return `<h1>ตี้นี้บันทึกผลไปแล้ว</h1>${back}`;
   if (p.status === 'cancelled') return `<h1>ตี้นี้ยกเลิกแล้ว</h1>${back}`;
   if (!p.locked) {   // opener skipped "ปิดจอง" → lock now, once
