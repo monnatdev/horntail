@@ -123,6 +123,15 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step .note{margin:6px 0 0}
 .pill.done{background:var(--green-l);color:var(--green-t);border-color:var(--green-b)}
 .party-done{background:var(--bg2);box-shadow:none}
+/* party status: open = green · locked (boss running) = orange · done = gray · cancelled = red */
+.pill.st-open{background:var(--green);color:#fff;border-color:var(--green)}
+.pill.st-locked{background:var(--unbooked-line);color:#fff;border-color:var(--unbooked-line)}
+.pill.st-done{background:var(--gray-l);color:var(--gray-t);border-color:var(--line2)}
+.pill.st-cancel{background:var(--red-l);color:var(--red-t);border-color:var(--red-b)}
+.party-card{border-left:6px solid var(--line2)}
+.party-card.open{border-left-color:var(--green)}
+.party-card.locked{border-left-color:var(--unbooked-line)}
+.party-card.cancelled{border-left-color:var(--red)}
 .seat-no{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:6px;background:var(--navy);color:var(--gold2);font-size:12px;font-weight:700;margin-right:6px;vertical-align:1px}
 .seat-empty{display:flex;align-items:center;gap:6px;margin:6px 0;padding:7px 10px;border:1.5px dashed var(--line2);border-radius:10px;background:var(--bg2);color:var(--text2);font-size:14px;font-style:italic}
 .seat-empty .seat-no{background:var(--surface);color:var(--text2);border:1px solid var(--line2)}
@@ -293,6 +302,12 @@ tr.tap:hover td{background:var(--blue-l)}
 /* party groups */
 .groups{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));align-items:start;margin-bottom:12px}
 .groups .card{margin:0}
+.side{border:2px solid var(--blue-b);border-radius:18px;padding:10px 12px 12px;background:var(--blue-l)}
+.side-down{border-color:var(--amber-b);background:var(--amber-l)}
+.side-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
+.side-badge{font-weight:800;font-size:18px;color:var(--blue-t)}
+.side-down .side-badge{color:var(--amber-t)}
+.side .groups{margin-bottom:0}
 .cards-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));align-items:start;margin-bottom:12px}
 .cards-grid>.card{margin:0}
 .cards-grid .item-row{grid-template-columns:48px 1fr}
@@ -374,7 +389,7 @@ const WEAPON_LV = {
   1452021: 100, 1452044: 110, 1462015: 100, 1462016: 100, 1462017: 100, 1462039: 110, 1472051: 110, 1472052: 110, 1472053: 100,
   1482012: 100, 1482013: 110, 1492012: 100, 1492013: 110,
 };
-// agreed prices: ring 15 · chair 15 · Dragon Khanjar 5 · books 5 · lv100 weapons 1 · lv110 (Dragon set, lv 105+) 3 · necklace 2 · gacha 1 (= 2 tickets)
+// agreed prices: ring 15 · chair 15 · Dragon Khanjar 5 · books 5 · lv100 weapons 1 · lv110 (Dragon set, lv 105+) 3 · necklace 2
 const PRICE_BY_ID = { 3010128: 15, 1092049: 5 };
 function defaultPrice(id) {
   const it = itemOf(id);
@@ -401,7 +416,7 @@ const DROPS = [
   [2290065, '[Mastery Book] Concentrate 30'], [2290075, '[Mastery Book] Snipe 30'], [2290081, '[Mastery Book] Taunt 30'],
   [2290085, '[Mastery Book] Triple Throw 30'], [2290095, '[Mastery Book] Smokescreen 30'], [2290096, '[Mastery Book] Maple Warrior 20'],
   [2290111, '[Mastery Book] Time Leap 30'], [2290113, '[Mastery Book] Elemental Boost 30'], [2290116, '[Mastery Book] Air Strike 30'],
-  [2298000, '[Mastery Book] Combat Orders 20'], [3010128, 'Horntail Chair'], [5229000, 'Premium Gachapon Ticket'],
+  [2298000, '[Mastery Book] Combat Orders 20'], [3010128, 'Horntail Chair'],
 ];
 // Skill book -> jobs (null = every job)
 const BOOK_JOBS = {
@@ -429,7 +444,6 @@ function buildItem([id, name]) {
   else if (WEAPONS[Math.floor(id / 10000)]) { const w = WEAPONS[Math.floor(id / 10000)]; it.cat = 'weapon'; it.type = w[0]; it.jobs = w[1]; }
   if (it.cat === 'weapon' && WEAPON_LV[id]) it.type += ` · Lv ${WEAPON_LV[id]}`;
   else if (id === 3010128) it.type = 'เก้าอี้';
-  else if (id === 5229000) { it.type = 'ตั๋วกาชา (Cash) · แลก 1 ครั้ง ได้ 2 ใบ'; it.short = 'Premium Gachapon Ticket (2 ใบ)'; }
   return it;
 }
 const ITEMS = DROPS.map(buildItem);
@@ -438,7 +452,6 @@ const ITEM = Object.fromEntries(ITEMS.map(i => [i.id, i]));
 const itemOf = id => ITEM[id] || { id: Number(id), name: `ของรหัส ${id} (ไม่อยู่ในรายการแล้ว)`, cat: 'other', type: '', jobs: null };
 // icons not on maplestory.io → embedded images (supplied by the user)
 const CUSTOM_ICONS = {
-  5229000: 'data:image/png;base64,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',   // Premium Gachapon Ticket
 };
 const iconUrl = id => CUSTOM_ICONS[id] || `https://maplestory.io/api/gms/83/item/${id}/icon`;
 const thName = id => { const n = shortName(id); return /^[\u0E00-\u0E7F]/.test(n) ? n : ` ${n} `; }; // spacing in Thai sentences
@@ -548,7 +561,16 @@ const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
 const groupOf = (p, mid) => (p.slots && p.slots[mid]) || 1;
 const groupMembers = (p, g) => keys(p.members).filter(id => groupOf(p, id) === g).sort((a, b) => p.members[a] - p.members[b]);
-const groupCount = p => p.groupCount || 1;
+// ตี้บน = in-game parties 1–5 (p.groupCount), ตี้ล่าง = 6–10 (p.lowerCount) · old data: groupCount > 5 means the extras are ล่าง
+const SIDE_MAX = 5;
+const upperCount = p => Math.min(p.groupCount || 1, SIDE_MAX);
+const lowerCount = p => (p.lowerCount != null ? p.lowerCount : Math.max(0, (p.groupCount || 1) - SIDE_MAX));
+const upperIds = p => Array.from({ length: upperCount(p) }, (_, i) => i + 1);
+const lowerIds = p => Array.from({ length: lowerCount(p) }, (_, i) => SIDE_MAX + i + 1);
+const groupIds = p => [...upperIds(p), ...lowerIds(p)];
+const hasGroup = (p, g) => groupIds(p).includes(Number(g));
+const groupCount = p => groupIds(p).length;
+const groupName = g => (g > SIDE_MAX ? `ล่าง · ปาร์ตี้ ${g - SIDE_MAX}` : `บน · ปาร์ตี้ ${g}`);
 /** รายชื่อสำรอง: p.reserves[mid] = signedUpAt (first come first listed) */
 const reserveIds = p => keys(p.reserves || {}).sort((a, b) => p.reserves[a] - p.reserves[b]);
 /** take someone out of the run (kick before lock / absent after lock): seat, leader, bookings, necklace order */
@@ -572,10 +594,10 @@ function seatBlock(db, p, g, job, exceptId) {
   if (k >= 0 && !reserved[k]) return '';
   if (rest.length < GROUP_SIZE - SEAT_JOBS.length) return '';
   const open = SEAT_JOBS.filter((j, i) => !reserved[i]);
-  return open.length ? `ปาร์ตี้ ${g} เหลือแต่ที่ของ ${open.join(' / ')}` : `ปาร์ตี้ ${g} เต็มแล้ว`;
+  return open.length ? `${groupName(g)} เหลือแต่ที่ของ ${open.join(' / ')}` : `${groupName(g)} เต็มแล้ว`;
 }
 /** first party this job can enter, or 0 */
-function freeGroup(p, job = '', db = DB) { for (let g = 1; g <= groupCount(p); g++) if (!seatBlock(db, p, g, job)) return g; return 0; }
+function freeGroup(p, job = '', db = DB) { return groupIds(p).find(g => !seatBlock(db, p, g, job)) || 0; }
 
 /** can member reserve/request this item? (job + points) → {ok, reason} */
 function eligibility(db, member, itemId) {
@@ -585,7 +607,7 @@ function eligibility(db, member, itemId) {
   return { ok: true, reason: 'แต้มพอ' };
 }
 /** party bookings: p.bookings[mid] = { [itemId]: bookedAt } */
-const myBookings = (p, mid) => { const b = p.bookings && p.bookings[mid]; return b ? keys(b).map(Number).sort((x, y) => b[x] - b[y]) : []; };
+const myBookings = (p, mid) => { const b = p.bookings && p.bookings[mid]; return b ? keys(b).map(Number).filter(id => ITEM[id]).sort((x, y) => b[x] - b[y]) : []; };
 const bookedTotal = (db, p, mid) => myBookings(p, mid).reduce((s, id) => s + priceIn(db, id), 0);
 const bookersOf = (p, itemId) => keys(p.bookings).filter(m => p.bookings[m] && p.bookings[m][itemId] != null).sort((a, b) => p.bookings[a][itemId] - p.bookings[b][itemId]);
 const bookedItemIds = p => [...new Set(vals(p.bookings).flatMap(b => keys(b).map(Number)))];
@@ -694,7 +716,7 @@ const Api = {
       const used = new Set(vals(all).filter(x => x.status !== 'cancelled' && partyDay(x) === day).map(partyRound));
       let n = 1; while (used.has(n) || (all[`party-${day}-${n}`] && all[`party-${day}-${n}`].status !== 'cancelled')) n++;
       id = `party-${day}-${n}`;
-      all[id] = { id, createdAt: now, createdBy: mid, status: 'started', startedAt: now, members: { [mid]: now }, slots: { [mid]: 1 }, groupCount: 1, ...(time ? { time } : {}), ...(note ? { note } : {}) };   // join + book right away
+      all[id] = { id, createdAt: now, createdBy: mid, status: 'started', startedAt: now, members: { [mid]: now }, slots: { [mid]: 1 }, groupCount: 1, lowerCount: 1, ...(time ? { time } : {}), ...(note ? { note } : {}) };   // join + book right away
       addLog(root, { type: 'party-open', by: mid, partyId: id, name: `ตี้ ${weekday(day)} ${dayDate(day).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })} · รอบที่ ${n}` });
       return root;
     });
@@ -711,7 +733,7 @@ const Api = {
       if (p.members[mid]) throw new UErr('คุณอยู่ในตี้นี้แล้ว');
       g = g || freeGroup(p, job, root);
       if (!g) throw new UErr('ทุกปาร์ตี้เต็มแล้ว (หรือเหลือแต่ที่ของ Dark Knight / Bishop) รอคนเปิดตี้เพิ่มปาร์ตี้');
-      if (g > groupCount(p)) throw new UErr('ไม่มีปาร์ตี้นี้');
+      if (!hasGroup(p, g)) throw new UErr('ไม่มีปาร์ตี้นี้');
       const why = seatBlock(root, p, g, job); if (why) throw new UErr(why);
       p.members[mid] = Date.now(); p.slots[mid] = g; if (p.reserves) delete p.reserves[mid];
       if (lead && !leaderOf(p, g)) { p.leaders = p.leaders || {}; p.leaders['g' + g] = mid; }
@@ -728,7 +750,7 @@ const Api = {
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว');
       if (!p.locked) { if (actorId !== mid && !isOwner) throw new UErr('ย้ายได้แค่ตัวเอง'); }
       else if (!isOwner) throw new UErr('ปิดจองแล้ว คนเปิดตี้เท่านั้นที่ย้ายคนได้');
-      if (g < 1 || g > groupCount(p)) throw new UErr('ไม่มีปาร์ตี้นี้');
+      if (!hasGroup(p, g)) throw new UErr('ไม่มีปาร์ตี้นี้');
       if (groupOf(p, mid) === g) return root;
       const why = seatBlock(root, p, g, jobOfId(root, mid), mid); if (why) throw new UErr(why);
       dropLeader(p, mid); p.slots = p.slots || {}; p.slots[mid] = g; return root;
@@ -779,22 +801,25 @@ const Api = {
       return p;
     });
   },
-  async addGroup(pid, actorId) {
+  /** side: 'up' (ตี้บน) | 'down' (ตี้ล่าง) · max SIDE_MAX each */
+  async addGroup(pid, actorId, side = 'up') {
     await backend.transaction(`parties/${pid}`, p => {
       ownerCheck(p, actorId);
       if (p.status !== 'open' && p.status !== 'started') throw new UErr('ตี้นี้จบแล้ว');
-      if (groupCount(p) >= MAX_GROUPS) throw new UErr(`มีได้สูงสุด ${MAX_GROUPS} ปาร์ตี้`);
-      p.groupCount = groupCount(p) + 1; return p;
+      const up = upperCount(p), low = lowerCount(p), down = side === 'down';
+      if ((down ? low : up) >= SIDE_MAX) throw new UErr(`ตี้${down ? 'ล่าง' : 'บน'}มีได้สูงสุด ${SIDE_MAX} ปาร์ตี้`);
+      p.groupCount = up + (down ? 0 : 1); p.lowerCount = low + (down ? 1 : 0); return p;
     });
   },
-  /** only the last party, and only when it's empty */
-  async removeGroup(pid, actorId) {
+  /** only the last party of that side, and only when it's empty · ตี้บน keeps at least 1 */
+  async removeGroup(pid, actorId, side = 'up') {
     await backend.transaction(`parties/${pid}`, p => {
       ownerCheck(p, actorId);
-      const n = groupCount(p);
-      if (n <= 1) throw new UErr('ต้องมีอย่างน้อย 1 ปาร์ตี้');
-      if (groupMembers(p, n).length) throw new UErr(`ปาร์ตี้ ${n} ยังมีคนอยู่ ย้ายออกก่อน`);
-      p.groupCount = n - 1; return p;
+      const up = upperCount(p), low = lowerCount(p), down = side === 'down', g = down ? SIDE_MAX + low : up;
+      if (down ? low < 1 : up <= 1) throw new UErr(down ? 'ตี้ล่างไม่มีปาร์ตี้ให้ลบ' : 'ตี้บนต้องมีอย่างน้อย 1 ปาร์ตี้');
+      if (groupMembers(p, g).length) throw new UErr(`${groupName(g)} ยังมีคนอยู่ ย้ายออกก่อน`);
+      if (p.leaders) delete p.leaders['g' + g];
+      p.groupCount = up - (down ? 0 : 1); p.lowerCount = low - (down ? 1 : 0); return p;
     });
   },
 
@@ -978,6 +1003,29 @@ const Api = {
       qty = Math.max(1, Math.min(5, Number(qty) || 1)); root.vault = root.vault || {};
       for (let i = 0; i < qty; i++) { const id = newId('v', 6); root.vault[id] = { id, itemId: Number(itemId), addedAt: Date.now(), fromParty: 'manual', addedBy: actorId }; }
       addLog(root, { type: 'vault-add', by: actorId, itemId: Number(itemId), qty }); return root;
+    });
+  },
+  /** admin: throw an item out of the vault (nobody gets it, no points change) */
+  async vaultRemove(vid, actorId) {
+    await backend.transaction('', root => {
+      adminCheck(actorId);
+      const v = root.vault && root.vault[vid]; if (!v) throw new UErr('ไม่พบของชิ้นนี้ในคลัง');
+      addLog(root, { type: 'vault-remove', by: actorId, itemId: v.itemId, requests: keys(v.requests || {}).length });
+      delete root.vault[vid]; return root;
+    });
+  },
+  /** admin (runs once automatically): drop leftovers of items removed from the list — vault entries, bookings in unfinished parties, prices */
+  async purgeRetired(actorId) {
+    await backend.transaction('', root => {
+      adminCheck(actorId);
+      let vault = 0, bookings = 0;
+      keys(root.vault || {}).forEach(k => { if (!ITEM[root.vault[k].itemId]) { delete root.vault[k]; vault++; } });
+      vals(root.parties || {}).filter(isLive).forEach(p => vals(p.bookings || {}).forEach(b => {
+        if (b && typeof b === 'object') keys(b).forEach(id => { if (!ITEM[id]) { delete b[id]; bookings++; } });
+      }));
+      keys(root.prices || {}).forEach(id => { if (!ITEM[id]) delete root.prices[id]; });
+      if (vault || bookings) addLog(root, { type: 'retired-purge', by: actorId, vault, bookings });
+      return root;
     });
   },
   async vaultCancel(vid, mid) {
@@ -1314,15 +1362,17 @@ function viewSetup() {
 const cancelBtnHtml = () => `<div class="mt2" style="text-align:center"><button class="link-btn" data-act="cancel-party">ยกเลิกตี้นี้</button><p class="note">เช่น คนไม่ครบ ไม่ได้ลง · ยกเลิกแล้วไม่มีใครได้แต้ม</p></div>`;
 /** "⏰ 20:30 · 📝 note" when the opener filled them in */
 const partyInfo = p => [p.time ? `⏰ เวลา ${esc(p.time)}` : '', p.note ? `📝 ${esc(p.note)}` : ''].filter(Boolean).join(' · ');
+/** open | locked | done | cancelled — drives the color of the status pill and the party card stripe */
+const partyState = p => (isLive(p) ? (p.locked ? 'locked' : 'open') : p.status === 'cancelled' ? 'cancelled' : 'done');
 function partyStatus(p) {
-  return isLive(p) ? (p.locked ? '<span class="pill gray">ปิดจองแล้ว · ลงบอส</span>' : '<span class="pill green">เปิดรับคน · จองของได้</span>') : p.status === 'cancelled' ? '<span class="pill red">ยกเลิกแล้ว</span>' : '<span class="pill done">✓ จบแล้ว</span>';
+  return isLive(p) ? (p.locked ? '<span class="pill st-locked">🔒 ปิดจองแล้ว · ลงบอส</span>' : '<span class="pill st-open">🟢 เปิดรับคน · จองของได้</span>') : p.status === 'cancelled' ? '<span class="pill st-cancel">✕ ยกเลิกแล้ว</span>' : '<span class="pill st-done">🏁 จบแล้ว</span>';
 }
 
 function viewHome() {
   const today = gameDay(Date.now());
   const live = vals(DB.parties).filter(p => isLive(p) || (p.status === 'done' && !p.imported && partyDay(p) === today));
   const days = {}; live.forEach(p => { (days[partyDay(p)] = days[partyDay(p)] || []).push(p); });
-  const partyCard = p => `<div class="card row-between ${p.status === 'done' ? 'party-done' : ''}"><div><b>${esc(partyName(p.id))}</b> ${partyStatus(p)}<div class="muted">${p.time ? `⏰ ${esc(p.time)} · ` : ''}${keys(p.members).length} คน · ${esc(nameOf(p.createdBy))} เป็นคนเปิด</div>${p.note ? `<div class="muted">📝 ${esc(p.note)}</div>` : ''}</div>
+  const partyCard = p => `<div class="card row-between party-card ${partyState(p)} ${p.status === 'done' ? 'party-done' : ''}"><div><b>${esc(partyName(p.id))}</b> ${partyStatus(p)}<div class="muted">${p.time ? `⏰ ${esc(p.time)} · ` : ''}${keys(p.members).length} คน · ${esc(nameOf(p.createdBy))} เป็นคนเปิด</div>${p.note ? `<div class="muted">📝 ${esc(p.note)}</div>` : ''}</div>
       <button class="btn btn-outline" data-act="go" data-to="#${p.id}">เข้าไปดู</button></div>`;
   const liveHtml = Object.keys(days).sort().map(k => `<h2>${esc(dayLabel(k))}${dayRel(k) ? ` <span class="day-count">${dayRel(k)}</span>` : ''}</h2>` +
     days[k].sort((a, b) => (a.status === 'done') - (b.status === 'done') || partyRound(a) - partyRound(b)).map(partyCard).join('')).join('');
@@ -1427,11 +1477,11 @@ function neckSectionHtml(p, isOwner, m) {
 function rosterHtml(p, m, isOwner) {
   const live = isLive(p), open = live && !p.locked, n = groupCount(p);
   const myG = m && p.members[m.id] ? groupOf(p, m.id) : 0;
-  let h = `<div class="groups mt2">`;
-  for (let g = 1; g <= n; g++) {
+  let h = '';
+  const groupCard = (g, isLast, canRemove) => {
     const ids = groupMembers(p, g), seats = groupSeats(DB, p, g), myJob = m ? m.job : '', canIn = !seatBlock(DB, p, g, myJob), full = ids.length >= GROUP_SIZE;
     const lead = leaderOf(p, g);
-    h += `<div class="card group"><div class="group-head"><div><b>ปาร์ตี้ ${g}</b> <span class="group-lead ${lead ? '' : 'none'}">${lead ? `👑 หัวตี้ย่อย: <b>${esc(nameOf(lead))}</b>` : 'ยังไม่มีหัวตี้ย่อย'}</span></div><span class="muted">${ids.length}/${GROUP_SIZE} คน</span></div>
+    let h = `<div class="card group"><div class="group-head"><div><b>${groupName(g)}</b> <span class="group-lead ${lead ? '' : 'none'}">${lead ? `👑 หัวตี้ย่อย: <b>${esc(nameOf(lead))}</b>` : 'ยังไม่มีหัวตี้ย่อย'}</span></div><span class="muted">${ids.length}/${GROUP_SIZE} คน</span></div>
       ${live && myG === g && !lead ? `<div class="lead-offer"><button class="btn btn-outline btn-sm" data-act="lead-me" data-g="${g}">👑 อาสาเป็นหัวตี้ย่อย</button></div>` : ''}`;
     const row = (id, seatNo) => {
       const mm = DB.members[id], bk = myBookings(p, id);
@@ -1453,14 +1503,23 @@ function rosterHtml(p, m, isOwner) {
     SEAT_JOBS.forEach((job, k) => { h += seats.reserved[k] ? row(seats.reserved[k], k + 1) : empty(k + 1, `รอ ${job}`); });
     seats.rest.forEach((id, i) => { h += row(id, SEAT_JOBS.length + 1 + i); });
     for (let no = SEAT_JOBS.length + seats.rest.length + 1; no <= GROUP_SIZE; no++) h += empty(no, 'อาชีพไหนก็ได้');
-    const joinBtn = canIn ? `<button class="btn btn-primary btn-block mt" data-act="join" data-g="${g}">เข้าปาร์ตี้ ${g}</button>` : '';
+    const joinBtn = canIn ? `<button class="btn btn-primary btn-block mt" data-act="join" data-g="${g}">เข้า${groupName(g)}</button>` : '';
     if (open && !myG) h += joinBtn || (m && !full ? `<p class="note">${esc(seatBlock(DB, p, g, myJob))}</p>` : '');
-    else if (open && myG && myG !== g && canIn) h += `<button class="btn btn-outline btn-block mt" data-act="move-me" data-g="${g}">ย้ายมาปาร์ตี้ ${g}</button>`;
-    if (isOwner && live && g === n && n > 1 && !ids.length) h += `<button class="btn btn-outline-red btn-block mt" data-act="group-remove">ลบปาร์ตี้ ${g}</button>`;
-    h += `</div>`;
-  }
-  if (isOwner && live && n < MAX_GROUPS) h += `<button class="add-tile" data-act="group-add">+ เพิ่มปาร์ตี้<br>(${n}/${MAX_GROUPS})</button>`;
-  return h + `</div>` + (live ? reserveHtml(p, m, isOwner) : '');
+    else if (open && myG && myG !== g && canIn) h += `<button class="btn btn-outline btn-block mt" data-act="move-me" data-g="${g}">ย้ายมา${groupName(g)}</button>`;
+    if (isOwner && live && isLast && canRemove && !ids.length) h += `<button class="btn btn-outline-red btn-block mt" data-act="group-remove" data-side="${g > SIDE_MAX ? 'down' : 'up'}">ลบ${groupName(g)}</button>`;
+    return h + `</div>`;
+  };
+  // ตี้บน / ตี้ล่าง: separate boxes · moving works across both
+  const side = (key, title, gs) => {
+    if (!gs.length && !(isOwner && live)) return '';
+    let s = `<section class="side side-${key} mt2"><div class="side-head"><span class="side-badge">${key === 'up' ? '⬆️ ตี้บน' : '⬇️ ตี้ล่าง'}</span><span class="muted">${gs.length}/${SIDE_MAX} ปาร์ตี้ · ${gs.reduce((a, g) => a + groupMembers(p, g).length, 0)} คน</span></div><div class="groups">`;
+    gs.forEach((g, i) => { s += groupCard(g, i === gs.length - 1, key === 'down' || gs.length > 1); });
+    if (!gs.length) s += `<p class="muted">ยังไม่มีปาร์ตี้${title}</p>`;
+    if (isOwner && live && gs.length < SIDE_MAX) s += `<button class="add-tile" data-act="group-add" data-side="${key}">+ เพิ่มปาร์ตี้${title}<br>(${gs.length}/${SIDE_MAX})</button>`;
+    return s + `</div></section>`;
+  };
+  h += side('up', 'บน', upperIds(p)) + side('down', 'ล่าง', lowerIds(p));
+  return h + (live ? reserveHtml(p, m, isOwner) : '');
 }
 /* ---- รายชื่อสำรอง: sign up when parties are full · opener brings them in when someone drops out ---- */
 function reserveHtml(p, m, isOwner) {
@@ -1869,7 +1928,8 @@ function viewVault() {
       h += '</div>';
     }
     if (m && isAdmin(m.id)) h += `<div class="admin-row mt"><select id="vg-mem-${v.id}"><option value="">ส่งให้ใครไปแล้ว (แอดมิน)</option>${vals(DB.members).sort((a, b) => a.name.localeCompare(b.name, 'th')).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.job)} · ${x.points} แต้ม</option>`).join('')}</select>
-      <button class="btn btn-outline btn-sm" data-act="vault-give" data-id="${v.id}">บันทึกว่าส่งแล้ว</button></div>`;
+      <button class="btn btn-outline btn-sm" data-act="vault-give" data-id="${v.id}">บันทึกว่าส่งแล้ว</button></div>
+      <button class="btn btn-outline-red btn-sm mt" data-act="vault-remove" data-id="${v.id}">เอาออกจากคลัง (แอดมิน)</button>`;
     h += `</div>`;
   });
   return h;
@@ -1943,8 +2003,10 @@ function logText(l) {
     case 'party-lock': return `${nameOf(l.by)} ปิดจอง${l.name} (${l.count} คน · จอง ${l.bookings} ชิ้น)`;
     case 'party-done': return `${nameOf(l.by)} บันทึกผล${l.name} (${l.count} คน +1 แต้ม · ได้ของ ${l.awards} ชิ้น${l.toVault ? ` · เข้าคลัง ${l.toVault}` : ''})`;
     case 'member-absent': return `${nameOf(l.by)} แจ้ง ${nameOf(l.memberId)} ลาขาด ${l.name} (ไม่ได้แต้ม${l.bookings ? ` · ยกเลิกจอง ${l.bookings} ชิ้น` : ''})${l.replaceId ? ` · ${nameOf(l.replaceId)} (สำรอง) เข้าแทน` : ''}`;
-    case 'reserve-in': return `${nameOf(l.by)} เอา ${nameOf(l.memberId)} (สำรอง) เข้าปาร์ตี้ ${l.g} ${l.name}`;
+    case 'reserve-in': return `${nameOf(l.by)} เอา ${nameOf(l.memberId)} (สำรอง) เข้า${groupName(l.g)} ${l.name}`;
     case 'member-kick': return `${nameOf(l.by)} เอา ${nameOf(l.memberId)} ออกจาก${l.name}`;
+    case 'vault-remove': return `${nameOf(l.by)} (แอดมิน) เอา ${shortName(l.itemId)} ออกจากคลัง${l.requests ? ` (มีคนขอ ${l.requests} คน)` : ''}`;
+    case 'retired-purge': return `ล้างของที่เลิกใช้แล้ว${l.vault ? ` · ในคลัง ${l.vault} ชิ้น` : ''}${l.bookings ? ` · ที่จองไว้ ${l.bookings} รายการ` : ''}`;
     case 'vault-add': return `${nameOf(l.by)} (แอดมิน) เพิ่ม ${shortName(l.itemId)}${l.qty > 1 ? ' ×' + l.qty : ''} เข้าคลัง`;
     case 'vault-request': return `${nameOf(l.memberId)} ขอแลก ${shortName(l.itemId)} จากคลัง`;
     case 'history-edit': return `${nameOf(l.by)} (แอดมิน) แก้ประวัติ${l.name}: ${l.what}`;
@@ -2141,23 +2203,23 @@ const ACT = {
       const p = DB.parties[pid]; if (p && p.members[meId()]) return render();
       const target = g || freeGroup(p, me().job); let lead = false;
       if (target && !leaderOf(p, target)) {   // nobody leads that in-game party yet → offer it
-        lead = await confirmBox({ title: `เข้าปาร์ตี้ ${target}`, body: 'ปาร์ตี้นี้ยังไม่มี <b>หัวตี้ย่อย</b> (คนที่คนเปิดตี้ติดต่อแทนทั้งปาร์ตี้ เช่น ชวนเข้าปาร์ตี้ในเกม)<br>อยากเป็นไหม?', ok: '👑 เข้าเป็นหัวตี้ย่อย', okClass: 'btn-primary', cancel: 'เข้าเป็นสมาชิก' });
+        lead = await confirmBox({ title: `เข้า${groupName(target)}`, body: 'ปาร์ตี้นี้ยังไม่มี <b>หัวตี้ย่อย</b> (คนที่คนเปิดตี้ติดต่อแทนทั้งปาร์ตี้ เช่น ชวนเข้าปาร์ตี้ในเกม)<br>อยากเป็นไหม?', ok: '👑 เข้าเป็นหัวตี้ย่อย', okClass: 'btn-primary', cancel: 'เข้าเป็นสมาชิก' });
       }
-      await run(() => Api.join(pid, meId(), g, lead), () => `เข้าปาร์ตี้ ${groupOf(DB.parties[pid], meId())} แล้ว ✓`); go('#' + pid); });
+      await run(() => Api.join(pid, meId(), g, lead), () => `เข้า${groupName(groupOf(DB.parties[pid], meId()))} แล้ว ✓`); go('#' + pid); });
   },
   'lead-me': el => run(() => Api.setLeader(route().pid, Number(el.dataset.g), meId(), meId()), 'คุณเป็นหัวตี้ย่อยแล้ว 👑'),
   'lead-set': el => run(() => Api.setLeader(route().pid, Number(el.dataset.g), el.dataset.id, meId()), `ตั้ง ${nameOf(el.dataset.id)} เป็นหัวตี้ย่อยแล้ว 👑`),
   'lead-clear': async el => { if (await confirmBox({ title: 'เลิกเป็นหัวตี้ย่อย?', ok: 'เลิก', okClass: 'btn-danger', cancel: 'ไม่เลิก' })) run(() => Api.setLeader(route().pid, Number(el.dataset.g), null, meId()), 'เลิกเป็นหัวตี้ย่อยแล้ว ✓'); },
-  'move-me': el => { const g = Number(el.dataset.g); run(() => Api.move(route().pid, meId(), g, meId()), `ย้ายมาปาร์ตี้ ${g} แล้ว ✓`); },
+  'move-me': el => { const g = Number(el.dataset.g); run(() => Api.move(route().pid, meId(), g, meId()), `ย้ายมา${groupName(g)} แล้ว ✓`); },
   'move-who': el => {
     const p = DB.parties[route().pid], id = el.dataset.id, cur = groupOf(p, id), job = jobOfId(DB, id);
-    const btns = []; for (let g = 1; g <= groupCount(p); g++) { const n = groupMembers(p, g).length, why = g === cur ? '' : seatBlock(DB, p, g, job, id), ok = g !== cur && !why;
-      btns.push(`<button class="btn btn-block ${ok ? 'btn-outline' : ''}" data-act="move-to" data-id="${id}" data-g="${g}" ${ok ? '' : 'disabled'}>ปาร์ตี้ ${g} (${n}/${GROUP_SIZE})${g === cur ? ' · อยู่ตอนนี้' : why ? ' · ' + esc(why.replace(`ปาร์ตี้ ${g} `, '')) : ''}</button>`); }
+    const btns = []; groupIds(p).forEach(g => { const n = groupMembers(p, g).length, why = g === cur ? '' : seatBlock(DB, p, g, job, id), ok = g !== cur && !why;
+      btns.push(`<button class="btn btn-block ${ok ? 'btn-outline' : ''}" data-act="move-to" data-id="${id}" data-g="${g}" ${ok ? '' : 'disabled'}>${groupName(g)} (${n}/${GROUP_SIZE})${g === cur ? ' · อยู่ตอนนี้' : why ? ' · ' + esc(why.replace(`${groupName(g)} `, '')) : ''}</button>`); });
     openModal(`<h2>ย้าย ${esc(nameOf(id))} ไปปาร์ตี้ไหน?</h2><div class="stack">${btns.join('')}<button class="btn btn-outline-red btn-block btn-lg" data-act="modal-close">ยกเลิก</button></div>`);
   },
-  'move-to': el => { closeModal(); const g = Number(el.dataset.g); run(() => Api.move(route().pid, el.dataset.id, g, meId()), `ย้าย ${nameOf(el.dataset.id)} ไปปาร์ตี้ ${g} แล้ว ✓`); },
-  'group-add': () => run(() => Api.addGroup(route().pid, meId()), 'เพิ่มปาร์ตี้แล้ว ✓'),
-  'group-remove': () => run(() => Api.removeGroup(route().pid, meId()), 'ลบปาร์ตี้แล้ว ✓'),
+  'move-to': el => { closeModal(); const g = Number(el.dataset.g); run(() => Api.move(route().pid, el.dataset.id, g, meId()), `ย้าย ${nameOf(el.dataset.id)} ไป${groupName(g)} แล้ว ✓`); },
+  'group-add': el => run(() => Api.addGroup(route().pid, meId(), el.dataset.side), `เพิ่มปาร์ตี้${el.dataset.side === 'down' ? 'ล่าง' : 'บน'}แล้ว ✓`),
+  'group-remove': el => run(() => Api.removeGroup(route().pid, meId(), el.dataset.side), 'ลบปาร์ตี้แล้ว ✓'),
   leave: async () => { const pid = route().pid; if (await confirmBox({ title: 'ออกจากตี้นี้?', ok: 'ออกจากตี้', okClass: 'btn-danger', cancel: 'ไม่ออก' })) run(() => Api.leave(pid, meId()), 'ออกจากตี้แล้ว ✓'); },
   'copy-link': () => copyText(partyLink(route().pid)),
   filter: el => { UI.filter = el.dataset.v; render(); },
@@ -2213,18 +2275,18 @@ const ACT = {
   },
   'promote-who': el => {
     const p = DB.parties[route().pid], id = el.dataset.id, job = jobOfId(DB, id);
-    const btns = []; for (let g = 1; g <= groupCount(p); g++) { const n = groupMembers(p, g).length, why = seatBlock(DB, p, g, job);
-      btns.push(`<button class="btn btn-block ${why ? '' : 'btn-outline'}" data-act="promote-to" data-id="${id}" data-g="${g}" ${why ? 'disabled' : ''}>ปาร์ตี้ ${g} (${n}/${GROUP_SIZE})${why ? ' · ' + esc(why.replace(`ปาร์ตี้ ${g} `, '')) : ''}</button>`); }
+    const btns = []; groupIds(p).forEach(g => { const n = groupMembers(p, g).length, why = seatBlock(DB, p, g, job);
+      btns.push(`<button class="btn btn-block ${why ? '' : 'btn-outline'}" data-act="promote-to" data-id="${id}" data-g="${g}" ${why ? 'disabled' : ''}>${groupName(g)} (${n}/${GROUP_SIZE})${why ? ' · ' + esc(why.replace(`${groupName(g)} `, '')) : ''}</button>`); });
     openModal(`<h2>ให้ ${esc(nameOf(id))} (${esc(job)}) เข้าปาร์ตี้ไหน?</h2>${p.locked ? '<p class="note">ปิดจองแล้ว เข้ามาจะจองของไม่ได้ แต่ได้ +1 แต้มตอนจบ</p>' : ''}<div class="stack">${btns.join('')}<p class="note">ถ้าไม่มีที่ว่าง กด "ลาขาด" ที่คนที่ไม่มาก่อน แล้วเลือกคนนี้เข้าแทน</p><button class="btn btn-outline-red btn-block btn-lg" data-act="modal-close">ยกเลิก</button></div>`);
   },
-  'promote-to': el => { closeModal(); const g = Number(el.dataset.g), id = el.dataset.id; run(() => Api.promote(route().pid, id, g, meId()), `${nameOf(id)} เข้าปาร์ตี้ ${g} แล้ว ✓`); },
+  'promote-to': el => { closeModal(); const g = Number(el.dataset.g), id = el.dataset.id; run(() => Api.promote(route().pid, id, g, meId()), `${nameOf(id)} เข้า${groupName(g)} แล้ว ✓`); },
   absent: el => {
     const p = DB.parties[route().pid], id = el.dataset.id, g = groupOf(p, id), bk = myBookings(p, id);
     const opts = reserveIds(p).map(r => { const why = seatBlock(DB, p, g, jobOfId(DB, r), id);
       return `<option value="${r}" ${why ? 'disabled' : ''}>${esc(nameOf(r))} · ${esc(jobOfId(DB, r))}${why ? ' (ที่นั่งไม่ตรงอาชีพ)' : ''}</option>`; }).join('');
     openModal(`<h2>${esc(nameOf(id))} ลาขาด?</h2>
       <p>เอาออกจากตี้ · <b>ไม่ได้ +1 แต้ม</b>${bk.length ? ` · ของที่จองไว้ (${bk.map(x => esc(shortName(x))).join(', ')}) ถูกยกเลิก` : ''}</p>
-      <label class="big-label mt" for="absent-rep">ให้ใครเข้าแทนในปาร์ตี้ ${g}</label>
+      <label class="big-label mt" for="absent-rep">ให้ใครเข้าแทนใน${groupName(g)}</label>
       <select id="absent-rep"><option value="">ไม่มีคนแทน</option>${opts}</select>
       ${opts ? '' : '<p class="note">ยังไม่มีใครในรายชื่อสำรอง</p>'}
       <div class="stack mt2"><button class="btn btn-danger btn-block btn-lg" data-act="absent-ok" data-id="${id}">ยืนยัน ลาขาด</button><button class="btn btn-outline btn-block btn-lg" data-act="modal-close">ไม่</button></div>`);
@@ -2249,6 +2311,11 @@ const ACT = {
     if (!itemId) return toast('เลือกของก่อน', 'err');
     if (await confirmBox({ title: 'เพิ่มเข้าคลัง?', body: `<div class="item">${iconHtml(itemId)}<div><div class="item-name">${esc(itemOf(itemId).name)}</div><span class="price">${price(itemId)} แต้ม</span></div></div><p class="mt">จำนวน ${qty} ชิ้น · มีบันทึกในแท็บ "บันทึก" ว่าใครเพิ่ม</p>`, ok: 'เพิ่มเข้าคลัง' }))
       run(() => Api.vaultAdd(itemId, qty, meId()), `เพิ่ม${thName(itemId)}เข้าคลังแล้ว ✓`);
+  },
+  'vault-remove': async el => {
+    const v = DB.vault[el.dataset.id], n = keys(v.requests || {}).length;
+    if (await confirmBox({ title: `เอา ${esc(shortName(v.itemId))} ออกจากคลัง?`, body: `ลบทิ้ง ไม่มีใครได้ ไม่หักแต้มใคร${n ? `<br>คำขอ ${n} คนจะหายไปด้วย` : ''}`, ok: 'เอาออก', okClass: 'btn-danger', cancel: 'ไม่เอาออก' }))
+      run(() => Api.vaultRemove(v.id, meId()), `เอา ${shortName(v.itemId)} ออกจากคลังแล้ว`);
   },
   'vault-give': async el => {
     const v = DB.vault[el.dataset.id], mid = document.getElementById(`vg-mem-${v.id}`).value; if (!mid) return toast('เลือกคนก่อน', 'err');
@@ -2327,13 +2394,17 @@ const BOOT = { error: null, online: null };
 function normalize(snap) {
   const d = snap || {};
   ['members', 'parties', 'vault', 'log', 'prices', 'cancelled'].forEach(k => { d[k] = d[k] || {}; });
+  let retired = 0;
   vals(d.parties).forEach(p => {
     p.members = p.members || {}; p.bookings = p.bookings || {}; p.tieRolls = p.tieRolls || {}; p.slots = p.slots || {}; p.groupCount = p.groupCount || 1; p.leaders = p.leaders || {}; p.reserves = p.reserves || {};
     keys(p.bookings).forEach(mid => { const b = p.bookings[mid]; if (b == null || typeof b !== 'object') p.bookings[mid] = b == null ? {} : { [b]: 0 }; });   // old 1-item shape
+    if (isLive(p)) vals(p.bookings).forEach(b => keys(b).forEach(id => { if (!ITEM[id]) { delete b[id]; retired++; } }));   // item removed from the list
     vals(p.tieRolls).forEach(r => { r.order = r.order || []; r.pool = r.pool || []; r.points = r.points || {}; });
     if (p.neckOrder) { p.neckOrder.order = p.neckOrder.order || []; p.neckOrder.points = p.neckOrder.points || {}; }
     if (p.result) ['awards', 'toVault', 'finishers'].forEach(k => { p.result[k] = p.result[k] || []; }), ['pointsBefore', 'pointsAfter'].forEach(k => { p.result[k] = p.result[k] || {}; });
   });
+  keys(d.vault).forEach(k => { if (!ITEM[d.vault[k].itemId]) { delete d.vault[k]; retired++; } });
+  d._retired = retired;
   vals(d.vault).forEach(v => { v.requests = v.requests || {}; v.rolls = v.rolls || {}; vals(v.rolls).forEach(r => { r.order = r.order || []; r.pool = r.pool || []; r.points = r.points || {}; }); });
   return d;
 }
@@ -2346,6 +2417,7 @@ function normalize(snap) {
     backend.subscribe(snap => {
       if (IS_DEMO && (!snap || !snap.members)) { Api.resetDemo(); return; }  // demo first run → seed mock data
       DB = normalize(snap); render();
+      if (DB._retired && isAdmin(meId()) && !BOOT.purging) { BOOT.purging = true; Api.purgeRetired(meId()).catch(e => console.error(e)).finally(() => { BOOT.purging = false; }); }
     }, err => { BOOT.error = 'อ่านข้อมูลไม่ได้ (' + (err && err.code || err) + ')'; render(); });
   } catch (e) {
     console.error(e); BOOT.error = 'เชื่อมต่อฐานข้อมูลไม่ได้ (' + (e && (e.code || e.message) || e) + ')'; render();
