@@ -559,12 +559,14 @@ function hashPin(mid, pin) { // demo-grade only (not real security)
 const priceIn = (db, id) => { const p = db.prices && db.prices[id]; return p != null ? Number(p) : defaultPrice(id); };
 const jobOk = (item, job) => !item.jobs || item.jobs.includes(job);
 const MAX_BOOK = 3;   // bookings per member per party (total price ≤ points)
+/** lv100 weapons (below lv 105, 1 point) can't be booked or wished for — when they drop they go to the vault and people request them there */
+const bookable = id => { const it = ITEM[id]; return !!it && !(it.cat === 'weapon' && (WEAPON_LV[id] || 100) < 105); };
 /** ฝากจอง: members[mid].wish = { itemId, at } — 1 item, set once. Every running party the member isn't playing in
  *  counts it as a booking (same points race, no +1). Frozen into p.bookings at lock; cleared once they win it. */
 const isRemote = (p, mid) => !!mid && !(p.members && p.members[mid]);
 const wishOf = (db, mid) => (db.members && db.members[mid] && db.members[mid].wish) || null;
 /** members whose wish applies to this party right now (not playing, job ok, enough points) */
-const wishersFor = (db, p) => keys(db.members || {}).filter(id => { const w = wishOf(db, id); return w && ITEM[w.itemId] && isRemote(p, id) && eligibility(db, db.members[id], w.itemId).ok; });
+const wishersFor = (db, p) => keys(db.members || {}).filter(id => { const w = wishOf(db, id); return w && bookable(w.itemId) && isRemote(p, id) && eligibility(db, db.members[id], w.itemId).ok; });
 const remoteBookers = p => keys(p.bookings || {}).filter(id => isRemote(p, id) && myBookings(p, id).length);
 const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot/points are shared by the whole run)
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
@@ -614,13 +616,14 @@ function eligibility(db, member, itemId) {
   return { ok: true, reason: 'แต้มพอ' };
 }
 /** party bookings: p.bookings[mid] = { [itemId]: bookedAt } */
-const myBookings = (p, mid) => { const b = p.bookings && p.bookings[mid]; return b ? keys(b).map(Number).filter(id => ITEM[id]).sort((x, y) => b[x] - b[y]) : []; };
+const myBookings = (p, mid) => { const b = p.bookings && p.bookings[mid]; return b ? keys(b).map(Number).filter(bookable).sort((x, y) => b[x] - b[y]) : []; };
 const bookedTotal = (db, p, mid) => myBookings(p, mid).reduce((s, id) => s + priceIn(db, id), 0);
 const bookersOf = (p, itemId) => keys(p.bookings).filter(m => p.bookings[m] && p.bookings[m][itemId] != null).sort((a, b) => p.bookings[a][itemId] - p.bookings[b][itemId]);
-const bookedItemIds = p => [...new Set(vals(p.bookings).flatMap(b => keys(b).map(Number)))];
+const bookedItemIds = p => [...new Set(vals(p.bookings).flatMap(b => keys(b).map(Number)))].filter(bookable);
 const bookingCount = p => vals(p.bookings).reduce((n, b) => n + keys(b).length, 0);
 /** can member book this item in this party? max 3 items, total price ≤ points */
 function canBook(db, p, member, itemId) {
+  if (!bookable(itemId)) return { ok: false, reason: 'อาวุธ lv100 ไม่ต้องจอง · ดรอปแล้วเข้าคลัง ไปกดแลกในคลังได้' };
   const e = eligibility(db, member, itemId); if (!e.ok) return e;
   const mine = myBookings(p, member.id), remote = isRemote(p, member.id);
   if (mine.includes(Number(itemId))) return { ok: false, reason: 'จองชิ้นนี้แล้ว' };
@@ -1104,6 +1107,7 @@ const Api = {
       itemId = Number(itemId);
       if (!ITEM[itemId]) throw new UErr('เลือกของก่อน');
       if (itemId === NECK) throw new UErr('สร้อยฮอลเทรดไม่ได้ ต้องลงเองถึงจะจองได้');
+      if (!bookable(itemId)) throw new UErr('อาวุธ lv100 ไม่ต้องจอง · ดรอปแล้วเข้าคลัง ไปกดแลกในคลังได้');
       const e = eligibility(root, m, itemId); if (!e.ok) throw new UErr(e.reason);
       m.wish = { itemId, at: Date.now() };
       addLog(root, { type: 'wish-set', by: mid, memberId: mid, itemId }); return root;
@@ -1586,10 +1590,10 @@ function viewParty(r) {
   h += vaultSectionHtml(p, isOwner) + deliveredHtml(p);
 
   // item list
-  h += `<h2>ของทั้งหมด</h2>`;
+  h += `<h2>ของทั้งหมด</h2><p class="sec-sub">อาวุธ lv100 ไม่ต้องจอง · ดรอปแล้วเข้าคลัง ไปกดแลกในคลังได้</p>`;
   const canFilter = m && isMember;
   const q = UI.search.trim().toLowerCase();
-  const all = ITEMS.filter(it => !q || it.name.toLowerCase().includes(q) || (it.type || '').includes(q));
+  const all = ITEMS.filter(it => bookable(it.id)).filter(it => !q || it.name.toLowerCase().includes(q) || (it.type || '').includes(q));
   const mineOk = canFilter ? all.filter(it => myBookings(p, m.id).includes(it.id) || canBook(DB, p, m, it.id).ok) : all;
   if (canFilter) {
     const onMine = UI.filter === 'mine', hidden = all.length - mineOk.length;
@@ -1832,7 +1836,7 @@ function wishSectionHtml(m) {
     h += `<div class="list-row row-between"><div class="item" style="grid-template-columns:44px 1fr;align-items:center">${iconHtml(w.itemId, true)}<div><b>${esc(shortName(w.itemId))}</b> <span class="price">${price(w.itemId)} แต้ม</span></div></div>
       <button class="btn btn-outline-red" data-act="wish-clear">ยกเลิก</button></div>${e.ok ? '<p class="reason ok">✓ แต้มพอ · กำลังนับในตี้ที่คุณไม่ได้ลง</p>' : `<p class="reason">ตอนนี้ยังไม่นับ: ${esc(e.reason)}</p>`}`;
   } else {
-    const opts = ITEMS.filter(it => it.id !== NECK && jobOk(it, m.job)).sort((a, b) => price(b.id) - price(a.id) || a.name.localeCompare(b.name));
+    const opts = ITEMS.filter(it => it.id !== NECK && bookable(it.id) && jobOk(it, m.job)).sort((a, b) => price(b.id) - price(a.id) || a.name.localeCompare(b.name));
     h += `<label class="big-label" for="wish-item">อยากได้อะไร</label><select id="wish-item"><option value="">เลือกของ</option>${opts.map(it => `<option value="${it.id}" ${price(it.id) > m.points ? 'disabled' : ''}>${esc(it.name)} · ${price(it.id)} แต้ม${price(it.id) > m.points ? ' (แต้มไม่พอ)' : ''}</option>`).join('')}</select>
       <button class="btn btn-primary btn-block mt" data-act="wish-set">ฝากจอง</button>`;
   }
