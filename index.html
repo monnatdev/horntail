@@ -123,6 +123,14 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step .note{margin:6px 0 0}
 .tag-remote{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;background:var(--amber-l);color:var(--amber-t);border:1px solid var(--amber-b);font-size:12px;font-weight:700;vertical-align:1px}
 .card.remote{border:2px dashed var(--amber-b);background:var(--amber-l)}
+.vault-list{display:grid;gap:8px}
+.vault-row{display:grid;grid-template-columns:44px 1fr auto 14px;align-items:center;gap:10px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;box-shadow:var(--shadow-sm)}
+.vault-row:hover{border-color:var(--outline-b)}
+.vr-name{font-weight:700;color:var(--heading);min-width:0;overflow-wrap:anywhere}
+.vr-side{display:flex;flex-direction:column;align-items:flex-end;gap:4px}
+.vr-mine{font-size:12px;font-weight:700;color:var(--green-t);background:var(--green-l);border:1px solid var(--green-b);border-radius:999px;padding:0 8px;white-space:nowrap}
+.vr-go{font-size:22px;color:var(--text2);line-height:1}
+.back-link{color:var(--blue-t);font-weight:700;text-decoration:none}
 .qty-badge{display:inline-block;margin-left:6px;padding:0 8px;border-radius:999px;background:var(--navy);color:var(--gold2);font-size:14px;font-weight:800;vertical-align:1px}
 .pill.done{background:var(--green-l);color:var(--green-t);border-color:var(--green-b)}
 .party-done{background:var(--bg2);box-shadow:none}
@@ -1918,38 +1926,53 @@ function viewPoints(r) {
 }
 
 /* ---- vault ---- */
-function viewVault() {
+function viewVault(r = {}) {
   const m = me(), admin = m && isAdmin(m.id), tools = admin && UI.vaultAdmin;
+  const toggle = admin ? `<button class="btn ${tools ? 'btn-primary' : 'btn-outline'} btn-block" data-act="vault-admin-toggle" aria-pressed="${!!tools}">🛠 ${tools ? 'ปิดเครื่องมือแอดมิน' : 'เปิดเครื่องมือแอดมิน'}</button>` : '';
+  const back = `<button class="btn btn-outline btn-block mt" data-act="go" data-to="#/vault">‹ กลับไปคลังของ</button>`;
+  if (r.arg) {   // #/vault/<itemId>: one item
+    const cs = vaultCopies(DB, r.arg);
+    if (!cs.length) return `<h1>คลังของ</h1><div class="card">ของชิ้นนี้ไม่อยู่ในคลังแล้ว (มีคนได้ไปแล้ว หรือถูกเอาออก)</div>${back}`;
+    return `<p class="mt"><a href="#/vault" class="back-link">‹ คลังของ</a></p>${toggle}<div class="mt">${vaultItemHtml(cs, m, tools)}</div>${back}`;
+  }
   const groups = {}; vals(DB.vault).forEach(v => { (groups[v.itemId] = groups[v.itemId] || []).push(v); });
   const list = vals(groups).map(cs => cs.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)))
     .sort((a, b) => price(b[0].itemId) - price(a[0].itemId) || a[0].addedAt - b[0].addedAt);
   const total = vals(DB.vault).length;
   let h = `<h1>คลังของ</h1><p class="lead">ของที่ไม่มีใครเอา · แต้มพอก็กด "ขอแลก" ได้ตลอด · ได้ของตอนมีตี้กำลังเล่น · ขอหลายคน แต้มมากสุดได้ (เท่ากันสุ่ม) · มีหลายชิ้น แต้มมากสุดตามจำนวนชิ้นได้</p>`;
-  if (admin) h += `<button class="btn ${tools ? 'btn-primary' : 'btn-outline'} btn-block" data-act="vault-admin-toggle" aria-pressed="${!!tools}">🛠 ${tools ? 'ปิดเครื่องมือแอดมิน' : 'เปิดเครื่องมือแอดมิน'}</button>`;
+  h += toggle;
   if (tools) h += `<div class="admin-box mt"><div class="admin-head">🛠 เพิ่มของเข้าคลัง (แอดมิน) <span>เช่น ของที่ดรอปแต่ไม่ได้บันทึกในเว็บ</span></div>
     <div class="admin-row"><select id="va-item"><option value="">เลือกของ</option>${ITEMS.filter(it => it.id !== NECK).map(it => `<option value="${it.id}">${esc(it.name)} (${price(it.id)} แต้ม)</option>`).join('')}</select>
       <select id="va-qty" style="flex:0 0 90px">${[1, 2, 3, 4, 5].map(n => `<option value="${n}">${n} ชิ้น</option>`).join('')}</select>
       <button class="btn btn-primary btn-sm" data-act="vault-add">+ เพิ่มเข้าคลัง</button></div></div>`;
   if (!list.length) return h + `<div class="card mt">คลังว่าง</div>`;
-  h += `<p class="muted mt">${list.length} รายการ · รวม ${total} ชิ้น</p>`;
+  h += `<p class="muted mt">${list.length} รายการ · รวม ${total} ชิ้น · กดที่ของเพื่อขอแลก${tools ? ' / จัดการ' : ''}</p><div class="vault-list">`;
   list.forEach(cs => {
-    const v = cs[0], n = cs.length, it = itemOf(v.itemId), mv = mergedVault(cs), rank = vaultRank(DB, mv), reqIds = keys(mv.requests);
-    const winners = new Set(rank.filter(x => x.ok).slice(0, n).map(x => x.id));
-    const mineV = m && cs.find(c => c.requests && c.requests[m.id]);
-    h += `<div class="card"><div class="item">${iconHtml(v.itemId)}<div><div class="item-name">${esc(it.name)}${n > 1 ? ` <span class="qty-badge">×${n}</span>` : ''}</div><div class="item-type">${esc(it.type)}${jobsText(it) ? ' · ' + esc(jobsText(it)) : ''}</div><span class="price">${price(v.itemId)} แต้ม${n > 1 ? ' / ชิ้น' : ''}</span>
-      <div class="muted">${n > 1 ? `มี ${n} ชิ้น · ` : ''}เข้าคลังเมื่อ ${fmtDate(v.addedAt)}</div></div></div>`;
-    if (reqIds.length) h += `<div class="mt"><b>คนขอ ${reqIds.length} คน (เรียงตามแต้ม)${n > 1 ? ` · ${n} อันดับแรกได้` : ''}:</b></div>${rankHtml(rank, m && m.id, x => (!x.ok ? ' <span class="reason">แต้มไม่พอแล้ว</span>' : n > 1 && winners.has(x.id) ? ' <span class="reason ok">✓ ได้</span>' : ''))}`;
-    else h += `<p class="mt muted">ยังไม่มีใครขอ</p>`;
-    h += '<div class="mt">';
-    if (!m) h += `<button class="btn btn-primary btn-block" data-act="login">เลือกชื่อก่อนขอ</button>`;
-    else if (mineV) h += `<div class="card green" style="margin:0 0 10px"><b>คุณขอแล้ว ✓</b> ${vaultGroupStatus(cs, m.id)}</div><button class="btn btn-outline-red btn-block" data-act="vault-cancel" data-id="${mineV.id}">ยกเลิกที่ขอ</button>`;
-    else { const e = eligibility(DB, m, v.itemId); h += e.ok ? `<button class="btn btn-primary btn-block" data-act="vault-request" data-id="${v.id}">ขอแลก${n > 1 ? ` (มี ${n} ชิ้น)` : ''}</button><p class="reason ok">✓ แต้มพอ</p>` : disabledBtn('ขอแลก', e.reason); }
-    h += '</div>';
-    if (tools) h += `<div class="admin-box mt"><div class="admin-head">🛠 แอดมิน${n > 1 ? ` <span>ทำทีละ 1 ชิ้น</span>` : ''}</div><div class="admin-row"><select id="vg-mem-${v.id}"><option value="">ส่งให้ใครไปแล้ว</option>${vals(DB.members).sort((a, b) => a.name.localeCompare(b.name, 'th')).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.job)} · ${x.points} แต้ม</option>`).join('')}</select>
-      <button class="btn btn-outline btn-sm" data-act="vault-give" data-id="${v.id}">บันทึกว่าส่งแล้ว</button></div>
-      <button class="btn btn-outline-red btn-sm mt" data-act="vault-remove" data-id="${v.id}">เอาออกจากคลัง${n > 1 ? ' 1 ชิ้น' : ''}</button></div>`;
-    h += `</div>`;
+    const v = cs[0], n = cs.length, mine = m && cs.some(c => c.requests && c.requests[m.id]);
+    h += `<button class="vault-row" data-act="go" data-to="#/vault/${v.itemId}">${iconHtml(v.itemId, true)}<span class="vr-name">${esc(itemOf(v.itemId).name)}${n > 1 ? ` <span class="qty-badge">×${n}</span>` : ''}</span>
+      <span class="vr-side"><span class="price">${price(v.itemId)} แต้ม</span>${mine ? '<span class="vr-mine">✓ ขอแล้ว</span>' : ''}</span><span class="vr-go" aria-hidden="true">›</span></button>`;
   });
+  return h + `</div>`;
+}
+/** one vault item (all copies) with request button, ranking and admin tools */
+function vaultItemHtml(cs, m, tools) {
+  let h = '';
+  const v = cs[0], n = cs.length, it = itemOf(v.itemId), mv = mergedVault(cs), rank = vaultRank(DB, mv), reqIds = keys(mv.requests);
+  const winners = new Set(rank.filter(x => x.ok).slice(0, n).map(x => x.id));
+  const mineV = m && cs.find(c => c.requests && c.requests[m.id]);
+  h += `<div class="card"><div class="item">${iconHtml(v.itemId)}<div><div class="item-name">${esc(it.name)}${n > 1 ? ` <span class="qty-badge">×${n}</span>` : ''}</div><div class="item-type">${esc(it.type)}${jobsText(it) ? ' · ' + esc(jobsText(it)) : ''}</div><span class="price">${price(v.itemId)} แต้ม${n > 1 ? ' / ชิ้น' : ''}</span>
+    <div class="muted">${n > 1 ? `มี ${n} ชิ้น · ` : ''}เข้าคลังเมื่อ ${fmtDate(v.addedAt)}</div></div></div>`;
+  if (reqIds.length) h += `<div class="mt"><b>คนขอ ${reqIds.length} คน (เรียงตามแต้ม)${n > 1 ? ` · ${n} อันดับแรกได้` : ''}:</b></div>${rankHtml(rank, m && m.id, x => (!x.ok ? ' <span class="reason">แต้มไม่พอแล้ว</span>' : n > 1 && winners.has(x.id) ? ' <span class="reason ok">✓ ได้</span>' : ''))}`;
+  else h += `<p class="mt muted">ยังไม่มีใครขอ</p>`;
+  h += '<div class="mt">';
+  if (!m) h += `<button class="btn btn-primary btn-block" data-act="login">เลือกชื่อก่อนขอ</button>`;
+  else if (mineV) h += `<div class="card green" style="margin:0 0 10px"><b>คุณขอแล้ว ✓</b> ${vaultGroupStatus(cs, m.id)}</div><button class="btn btn-outline-red btn-block" data-act="vault-cancel" data-id="${mineV.id}">ยกเลิกที่ขอ</button>`;
+  else { const e = eligibility(DB, m, v.itemId); h += e.ok ? `<button class="btn btn-primary btn-block" data-act="vault-request" data-id="${v.id}">ขอแลก${n > 1 ? ` (มี ${n} ชิ้น)` : ''}</button><p class="reason ok">✓ แต้มพอ</p>` : disabledBtn('ขอแลก', e.reason); }
+  h += '</div>';
+  if (tools) h += `<div class="admin-box mt"><div class="admin-head">🛠 แอดมิน${n > 1 ? ` <span>ทำทีละ 1 ชิ้น</span>` : ''}</div><div class="admin-row"><select id="vg-mem-${v.id}"><option value="">ส่งให้ใครไปแล้ว</option>${vals(DB.members).sort((a, b) => a.name.localeCompare(b.name, 'th')).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.job)} · ${x.points} แต้ม</option>`).join('')}</select>
+    <button class="btn btn-outline btn-sm" data-act="vault-give" data-id="${v.id}">บันทึกว่าส่งแล้ว</button></div>
+    <button class="btn btn-outline-red btn-sm mt" data-act="vault-remove" data-id="${v.id}">เอาออกจากคลัง${n > 1 ? ' 1 ชิ้น' : ''}</button></div>`;
+  h += `</div>`;
   return h;
 }
 /** my standing in a group of identical vault items (n copies → top n get one each) */
