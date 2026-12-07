@@ -121,6 +121,8 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step-title{font-weight:700;font-size:15px;margin-bottom:6px;color:var(--heading)}
 .step.done .step-title{color:var(--green-t)}
 .step .note{margin:6px 0 0}
+.tag-remote{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;background:var(--amber-l);color:var(--amber-t);border:1px solid var(--amber-b);font-size:12px;font-weight:700;vertical-align:1px}
+.card.remote{border:2px dashed var(--amber-b);background:var(--amber-l)}
 .qty-badge{display:inline-block;margin-left:6px;padding:0 8px;border-radius:999px;background:var(--navy);color:var(--gold2);font-size:14px;font-weight:800;vertical-align:1px}
 .pill.done{background:var(--green-l);color:var(--green-t);border-color:var(--green-b)}
 .party-done{background:var(--bg2);box-shadow:none}
@@ -559,6 +561,9 @@ function hashPin(mid, pin) { // demo-grade only (not real security)
 const priceIn = (db, id) => { const p = db.prices && db.prices[id]; return p != null ? Number(p) : defaultPrice(id); };
 const jobOk = (item, job) => !item.jobs || item.jobs.includes(job);
 const MAX_BOOK = 3;   // bookings per member per party (total price ≤ points)
+const REMOTE_MAX = 1;   // not playing this run but booking anyway: 1 item, same points race, no +1, no necklace (can't be traded)
+const isRemote = (p, mid) => !!mid && !(p.members && p.members[mid]);
+const remoteBookers = p => keys(p.bookings || {}).filter(id => isRemote(p, id) && myBookings(p, id).length);
 const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot/points are shared by the whole run)
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
 const groupOf = (p, mid) => (p.slots && p.slots[mid]) || 1;
@@ -617,8 +622,10 @@ const bookingCount = p => vals(p.bookings).reduce((n, b) => n + keys(b).length, 
 /** can member book this item in this party? max 3 items, total price ≤ points */
 function canBook(db, p, member, itemId) {
   const e = eligibility(db, member, itemId); if (!e.ok) return e;
-  const mine = myBookings(p, member.id);
+  const mine = myBookings(p, member.id), remote = isRemote(p, member.id);
   if (mine.includes(Number(itemId))) return { ok: false, reason: 'จองชิ้นนี้แล้ว' };
+  if (remote && Number(itemId) === NECK) return { ok: false, reason: 'สร้อยฮอลเทรดไม่ได้ ต้องลงเองถึงจะจองได้' };
+  if (remote && mine.length >= REMOTE_MAX) return { ok: false, reason: `ไม่ได้ลงรอบนี้ จองได้ ${REMOTE_MAX} ชิ้น` };
   if (mine.length >= MAX_BOOK) return { ok: false, reason: `จองครบ ${MAX_BOOK} ชิ้นแล้ว` };
   const total = bookedTotal(db, p, member.id) + priceIn(db, itemId);
   if (total > member.points) return { ok: false, reason: `แต้มไม่พอ (จองรวม ${total} แต้ม แต่มี ${member.points})` };
@@ -921,7 +928,7 @@ const Api = {
       const p = root.parties[pid], m = root.members[mid];
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว จองไม่ได้');
       if (p.locked) throw new UErr('ปิดจองแล้ว (ลงบอสแล้ว)');
-      if (!p.members[mid]) throw new UErr('คุณไม่ได้อยู่ในตี้นี้');
+      if (!m) throw new UErr('ไม่พบชื่อคุณ');
       const e = canBook(root, p, m, itemId); if (!e.ok) throw new UErr(e.reason);
       p.bookings = p.bookings || {}; p.bookings[mid] = p.bookings[mid] || {};
       p.bookings[mid][itemId] = Date.now(); return root;
@@ -1436,12 +1443,24 @@ function viewRules() {
 }
 
 /* ---- item card used in party booking ---- */
+/** someone who isn't playing this run: book 1 item, competes on points with the players */
+function remoteBookHtml(p, m) {
+  const mine = myBookings(p, m.id);
+  let h = `<div class="card remote mt"><div class="row-between"><b class="card-title">📮 ไม่ได้ลงรอบนี้ แต่อยากจอง?</b><span class="stat-chip">จองแล้ว <b>${mine.length}/${REMOTE_MAX}</b> ชิ้น</span></div>
+    <p class="muted">จองได้ ${REMOTE_MAX} ชิ้น · แข่งแต้มกับคนที่ลงเท่ากัน · ไม่ได้ +1 แต้ม · จองสร้อยฮอลไม่ได้ (เทรดไม่ได้) · ถ้าได้ คนเปิดตี้จะเทรดให้ในเกม</p>`;
+  mine.forEach(id => {
+    h += `<div class="list-row row-between"><div class="item" style="grid-template-columns:44px 1fr;align-items:center">${iconHtml(id, true)}<div><b>${esc(shortName(id))}</b> <span class="price">${price(id)} แต้ม</span></div></div>
+      ${p.locked ? '<span class="muted">ปิดจองแล้ว</span>' : `<button class="btn btn-outline-red" data-act="unbook" data-item="${id}">ยกเลิก</button>`}</div>`;
+  });
+  if (p.locked && !mine.length) h += `<p class="note">ปิดจองแล้ว จองเพิ่มไม่ได้</p>`;
+  else if (!mine.length) h += `<p class="note">👇 เลื่อนลงไปที่ "ของทั้งหมด" แล้วกด <b>จองชิ้นนี้</b></p>`;
+  return h + `</div>`;
+}
 function itemCard(p, it, m) {
   const pr = price(it.id), bookers = bookersOf(p, it.id);
-  const mine = m && myBookings(p, m.id).includes(it.id), isMember = m && p.members[m.id];
+  const mine = m && myBookings(p, m.id).includes(it.id);
   let action;
   if (!m) action = `<button class="btn btn-primary btn-block" data-act="login">เลือกชื่อก่อนจอง</button>`;
-  else if (!isMember) action = disabledBtn('จองชิ้นนี้', 'คุณไม่ได้อยู่ในตี้นี้');
   else if (mine) action = `<button class="btn btn-mine btn-block" disabled>✓ คุณจองชิ้นนี้</button>` +
     (p.locked ? '<p class="reason">ปิดจองแล้ว ยกเลิกไม่ได้</p>' : `<button class="btn btn-outline-red btn-block mt" data-act="unbook" data-item="${it.id}">ยกเลิกจอง</button>`);
   else { const e = canBook(DB, p, m, it.id); action = e.ok ? `<button class="btn btn-primary btn-block" data-act="book" data-item="${it.id}">จองชิ้นนี้</button><p class="reason ok">✓ แต้มพอ</p>` : disabledBtn('จองชิ้นนี้', e.reason); }
@@ -1449,10 +1468,11 @@ function itemCard(p, it, m) {
     <div class="item-name">${esc(it.name)}</div>
     <div class="item-type">${esc(it.type)}${jobsText(it) ? ' · ' + esc(jobsText(it)) : ''}</div>
     <span class="price">${pr} แต้ม</span>
-    ${bookers.length ? `<div class="mt">คนจอง ${bookers.length} คน: ${bookers.map(b => `<b>${esc(nameOf(b))}</b>`).join(', ')}</div>` : ''}
+    ${bookers.length ? `<div class="mt">คนจอง ${bookers.length} คน: ${bookers.map(b => `<b>${esc(nameOf(b))}</b>${remoteTag(p, b)}`).join(', ')}</div>` : ''}
   </div><div class="item-action">${action}</div></div></div>`;
 }
 
+const remoteTag = (p, id) => (isRemote(p, id) ? ' <span class="tag-remote">ไม่ได้ลง</span>' : '');
 const winnerHtml = (id, note = '') => `<div class="winner"><span>ได้ของ</span><b>${esc(nameOf(id))}</b>${note}</div>`;
 function orderHtml(order, extra = () => '') {
   return `<ol class="order">${order.map((id, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="rank">${i + 1}.</span><span>${esc(nameOf(id))}${extra(id, i)}</span></li>`).join('')}</ol>`;
@@ -1574,6 +1594,7 @@ function viewParty(r) {
       : `<div class="card red"><b>ไม่มีที่ว่างสำหรับคุณ</b> · ทุกปาร์ตี้เต็ม หรือเหลือแต่ที่ของ Dark Knight / Bishop · ${m && p.reserves[m.id] ? 'คุณอยู่ในรายชื่อสำรองแล้ว' : 'กด "ลงชื่อสำรอง" ท้ายรายชื่อ'} หรือรอคนเปิดตี้เพิ่มปาร์ตี้</div>`;
   else if (m) h += `<div class="card red"><b>คุณไม่ได้อยู่ในตี้นี้</b> · ปิดจองแล้ว${p.reserves[m.id] ? ' · คุณอยู่ในรายชื่อสำรอง รอคนเปิดตี้เรียก' : ' · อยากลง กด "ลงชื่อสำรอง" ท้ายรายชื่อ'}</div>`;
   else h += `<div class="card blue"><b>ถ้าคุณอยู่ในตี้นี้</b> กด "เลือกชื่อ" ด้านบนก่อน</div>`;
+  if (m && !isMember) h += remoteBookHtml(p, m);
 
   if (isOwner) {
     const step = (no, title, body, done) => `<div class="step ${done ? 'done' : ''}"><span class="step-no">${done ? '✓' : no}</span><div class="step-main"><div class="step-title">${title}</div>${body}</div></div>`;
@@ -1593,8 +1614,9 @@ function viewParty(r) {
   h += `<h2>ใครจองอะไร</h2><p class="sec-sub">ตัดสินตอนบันทึกผล · แต้มมากสุดได้ก่อน · ไล่จากของแพงไปถูก · ได้ชิ้นแรกแล้วแต้มลด · แต้มเท่ากัน คนเปิดตี้กดสุ่ม</p>`;
   if (!booked.length) h += `<div class="card">ยังไม่มีใครจอง</div>`;
   else h += `<div class="cards-grid">` + booked.map(id => `<div class="card"><div class="item">${iconHtml(id)}<div><div class="item-name">${esc(itemOf(id).name)}</div><span class="price">${price(id)} แต้ม</span></div></div>
-      <div class="mt"><b>คนจอง (เรียงตามแต้มตอนนี้):</b>${rankHtml(ptsList(bookersOf(p, id)), m && m.id)}</div></div>`).join('') + `</div>`;
+      <div class="mt"><b>คนจอง (เรียงตามแต้มตอนนี้):</b>${rankHtml(ptsList(bookersOf(p, id)), m && m.id, x => remoteTag(p, x.id))}</div></div>`).join('') + `</div>`;
   const noBook = memberIds.filter(id => !myBookings(p, id).length);
+  const rb = remoteBookers(p); if (rb.length) h += `<p class="sec-sub">📮 จองแบบไม่ได้ลง: ${rb.map(id => `${esc(nameOf(id))} (${esc(shortName(myBookings(p, id)[0]))})`).join(', ')}</p>`;
   if (noBook.length) h += `<p class="sec-sub">ยังไม่จอง: ${noBook.map(id => esc(nameOf(id))).join(', ')}</p>`;
 
 
@@ -1602,7 +1624,7 @@ function viewParty(r) {
 
   // item list
   h += `<h2>ของทั้งหมด</h2>`;
-  const canFilter = m && isMember;
+  const canFilter = !!m;   // non-players can book too (1 item)
   const q = UI.search.trim().toLowerCase();
   const all = ITEMS.filter(it => !q || it.name.toLowerCase().includes(q) || (it.type || '').includes(q));
   const mineOk = canFilter ? all.filter(it => myBookings(p, m.id).includes(it.id) || canBook(DB, p, m, it.id).ok) : all;
@@ -1795,7 +1817,7 @@ function viewResult(r) {
       if (info.declined.length) h += `<div class="row-between mt"><span class="muted">ไม่รับ: ${info.declined.map(id => esc(nameOf(id))).join(', ')}</span><button class="btn btn-outline" data-act="undecline" data-id="${itemId}">ล้าง</button></div>`;
       if (info.tie) h += `<div class="card blue mt" style="margin-bottom:0"><b>แต้มเท่ากัน (${info.tiePts} แต้ม):</b> ${namesOf(info.tie)}
         <button class="btn btn-primary btn-block mt" data-act="tie-roll" data-id="${itemId}">สุ่มว่าใครได้</button><p class="muted">ทุกคนที่เปิดหน้าตี้อยู่จะเห็นตอนสุ่ม</p></div>`;
-      else if (info.winner) h += `<div class="mt">${winnerHtml(info.winner, viaRollNote(info))}</div>
+      else if (info.winner) h += `<div class="mt">${winnerHtml(info.winner, viaRollNote(info) + (isRemote(p, info.winner) ? ' <span class="tag-remote">ไม่ได้ลง · เทรดให้ในเกม</span>' : ''))}</div>
         <button class="btn btn-outline btn-block mt" data-act="decline" data-id="${itemId}" data-m="${info.winner}">${esc(nameOf(info.winner))} ไม่รับ → ให้คนถัดไป</button>`;
       else if (info.toVault) h += `<p class="mt"><b>ไม่มีใครรับ → เข้าคลัง</b></p>`;
     }
@@ -2252,7 +2274,7 @@ const ACT = {
     const ok = await confirmBox({
       title: `จอง ${esc(shortName(id))}?`, ok: 'จองเลย',
       body: `<div class="item">${iconHtml(id)}<div><div class="item-name">${esc(itemOf(id).name)}</div><span class="price">${price(id)} แต้ม</span></div></div>
-        <p class="mt">จองแล้วจะเป็นชิ้นที่ ${n}/${MAX_BOOK} · จองรวม ${total} จาก ${m.points} แต้ม</p><p class="muted">ตอนนี้ยังไม่หักแต้ม ได้ของจริงถึงจะหัก · หลายคนจอง แต้มมากสุดได้</p>`,
+        <p class="mt">จองแล้วจะเป็นชิ้นที่ ${n}/${isRemote(p, m.id) ? REMOTE_MAX : MAX_BOOK} · จองรวม ${total} จาก ${m.points} แต้ม</p>${isRemote(p, m.id) ? '<p class="note">📮 คุณไม่ได้ลงรอบนี้ · แข่งแต้มกับคนที่ลง · ไม่ได้ +1 แต้ม · ถ้าได้ คนเปิดตี้จะเทรดให้ในเกม</p>' : ''}<p class="muted">ตอนนี้ยังไม่หักแต้ม ได้ของจริงถึงจะหัก · หลายคนจอง แต้มมากสุดได้</p>`,
     });
     if (ok) run(() => Api.book(pid, m.id, id), `จอง${thName(id)}แล้ว ✓`);
   },
