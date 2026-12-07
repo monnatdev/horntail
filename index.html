@@ -126,6 +126,8 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 /* one box per opener: colored frame + header bar, the opener's rounds inside */
 .opener-group{--oc:#4f7cff;border:2px solid var(--oc);border-radius:18px;margin:0 0 18px;overflow:hidden;background:color-mix(in srgb,var(--oc) 6%,var(--bg))}
 .opener-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;background:color-mix(in srgb,var(--oc) 22%,var(--surface));border-bottom:2px solid var(--oc);font-size:15px;color:var(--heading)}
+.opener-head .owho{display:inline-flex;align-items:center;gap:8px}
+.opener-head .ometa-pic{width:56px;height:56px;object-fit:cover;object-position:top;border-radius:12px;border:2px solid var(--oc);flex:none}
 .opener-head .oname{font-size:19px;font-weight:800}
 .opener-head .ocount{font-size:13px;font-weight:700;padding:1px 10px;border-radius:999px;background:var(--oc);color:#fff;white-space:nowrap}
 .opener-body{padding:10px}
@@ -1411,7 +1413,7 @@ function viewHome() {
   const partyCard = p => `<div class="card row-between party-card ${partyState(p)} ${p.status === 'done' ? 'party-done' : ''}"><div><b>รอบที่ ${ownRound(p)}</b> ${partyStatus(p)}<div class="muted">${p.time ? `⏰ ${esc(p.time)} · ` : ''}${keys(p.members).length} คน</div>${p.note ? `<div class="muted">📝 ${esc(p.note)}</div>` : ''}</div>
       <button class="btn btn-outline" data-act="go" data-to="#${p.id}">เข้าไปดู</button></div>`;
   const liveHtml = Object.keys(days).sort().map(k => `<h2>${esc(dayLabel(k))}${dayRel(k) ? ` <span class="day-count">${dayRel(k)}</span>` : ''}</h2>` +
-    openerGroups(days[k]).map(([by, ps]) => `<section class="opener-group" style="--oc:${openerColor(by)}"><div class="opener-head"><span>👤 <span class="oname">${esc(nameOf(by))}</span> เป็นคนเปิด</span><span class="ocount">${ps.length} ตี้</span></div><div class="opener-body">${ps.map(partyCard).join('')}</div></section>`).join('')).join('');
+    openerGroups(days[k]).map(([by, ps]) => `<section class="opener-group" style="--oc:${openerColor(by)}"><div class="opener-head"><span class="owho">${openerMemeSrc(by) ? `<img class="ometa-pic" src="${openerMemeSrc(by)}" alt="">` : '👤 '}<span class="oname">${esc(nameOf(by))}</span> เป็นคนเปิด</span><span class="ocount">${ps.length} ตี้</span></div><div class="opener-body">${ps.map(partyCard).join('')}</div></section>`).join('')).join('');
   const tile = (title, desc, attrs) => `<button class="tile" ${attrs}><span class="tile-title">${title}</span><span class="tile-desc">${desc}</span></button>`;
   return `<h1>จองของบอส Horntail</h1><p class="lead">เปิดตี้ ส่งลิงก์ให้เพื่อน แล้วจองของที่อยากได้ ระบบดูแต้มและนับแต้มให้</p>
     <div class="hero-actions">
@@ -1569,8 +1571,9 @@ function rosterHtml(p, m, isOwner) {
 }
 /** just-for-fun picture on parties opened by certain people (matched by display name) */
 const OPENER_MEMES = { 'มาย': 'img/opener-may.webp', 'รัก': 'img/opener-rak.webp' };
+const openerMemeSrc = mid => (mid && OPENER_MEMES[String(nameOf(mid) || '').trim()]) || '';
 function openerMemeHtml(p) {
-  const src = !p.imported && OPENER_MEMES[String(nameOf(p.createdBy) || '').trim()];
+  const src = !p.imported && openerMemeSrc(p.createdBy);
   return src ? `<img class="opener-meme" src="${src}" alt="" loading="lazy">` : '';
 }
 function viewParty(r) {
