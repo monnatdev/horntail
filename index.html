@@ -121,6 +121,7 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step-title{font-weight:700;font-size:15px;margin-bottom:6px;color:var(--heading)}
 .step.done .step-title{color:var(--green-t)}
 .step .note{margin:6px 0 0}
+.qty-badge{display:inline-block;margin-left:6px;padding:0 8px;border-radius:999px;background:var(--navy);color:var(--gold2);font-size:14px;font-weight:800;vertical-align:1px}
 .pill.done{background:var(--green-l);color:var(--green-t);border-color:var(--green-b)}
 .party-done{background:var(--bg2);box-shadow:none}
 /* party status: open = green · locked (boss running) = orange · done = gray · cancelled = red */
@@ -442,6 +443,7 @@ function buildItem([id, name]) {
   else if (id in BOOK_JOBS) { it.cat = 'book'; it.type = 'สกิลบุ๊ค'; it.jobs = BOOK_JOBS[id]; }
   else if (id === 1092049) { it.cat = 'weapon'; it.type = 'โล่มีด (Shadower)'; it.jobs = ['Shadower']; }
   else if (WEAPONS[Math.floor(id / 10000)]) { const w = WEAPONS[Math.floor(id / 10000)]; it.cat = 'weapon'; it.type = w[0]; it.jobs = w[1]; }
+  if (it.cat === 'weapon' && id !== 1092049 && (WEAPON_LV[id] || 0) >= 105) it.jobs = null;   // lv110 (Dragon set, lv 105+): any job may book
   if (it.cat === 'weapon' && WEAPON_LV[id]) it.type += ` · Lv ${WEAPON_LV[id]}`;
   else if (id === 3010128) it.type = 'เก้าอี้';
   return it;
@@ -646,6 +648,11 @@ function rankWithTies(ids, ptsOf) {
 function neckOrderOf(p) { if (p.neckOrder) return p.neckOrder.order; const b = bookersOf(p, NECK); return b.length === 1 ? b : (b.length ? null : []); }
 /** vault: requesters ranked by points (ok = can still pay) and who gets it now */
 const vaultRank = (db, v) => keys(v.requests).filter(id => db.members[id]).map(id => ({ id, pts: db.members[id].points, ok: eligibility(db, db.members[id], v.itemId).ok })).sort(byPts);
+/** copies of the same item in the vault share one queue: one request covers every copy, top N by points get N copies */
+const vaultCopies = (db, itemId) => vals(db.vault || {}).filter(v => Number(v.itemId) === Number(itemId)).sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0));
+const dropSiblingRequests = (root, itemId, mid) => vaultCopies(root, itemId).forEach(c => { if (c.requests) delete c.requests[mid]; });
+/** all copies' requests merged (old data may have different requests per copy) */
+const mergedVault = copies => { const requests = {}; copies.forEach(c => keys(c.requests || {}).forEach(id => { requests[id] = Math.min(requests[id] || Infinity, c.requests[id]); })); return { itemId: copies[0].itemId, requests, rolls: {} }; };
 const vaultTop = (db, v) => pickTop(vaultRank(db, v).filter(x => x.ok), tieOrdersOf(v.rolls, v.itemId));
 const newId = (prefix, n = 4) => { const c = 'abcdefghjkmnpqrstuvwxyz23456789'; let s = ''; for (let i = 0; i < n; i++) s += c[Math.floor(rand() * c.length)]; return prefix + s; };
 /** party id = party-YYYYMMDD-N (N = round of that local day) */
@@ -990,7 +997,7 @@ const Api = {
     await backend.transaction('', root => {
       const v = root.vault && root.vault[vid]; if (!v) throw new UErr('ไม่พบของชิ้นนี้ในคลัง');
       const e = eligibility(root, root.members[mid], v.itemId); if (!e.ok) throw new UErr(e.reason);
-      v.requests = v.requests || {}; v.requests[mid] = Date.now();
+      const now = Date.now(); vaultCopies(root, v.itemId).forEach(c => { c.requests = c.requests || {}; c.requests[mid] = now; });
       addLog(root, { type: 'vault-request', by: mid, memberId: mid, itemId: v.itemId }); return root;
     });
   },
@@ -1029,9 +1036,9 @@ const Api = {
     });
   },
   async vaultCancel(vid, mid) {
-    await backend.transaction(`vault/${vid}`, v => {
-      if (!v) throw new UErr('ไม่พบของชิ้นนี้ในคลัง');
-      if (v.requests) delete v.requests[mid]; return v;
+    await backend.transaction('', root => {
+      const v = root.vault && root.vault[vid]; if (!v) throw new UErr('ไม่พบของชิ้นนี้ในคลัง');
+      dropSiblingRequests(root, v.itemId, mid); return root;
     });
   },
   /** opener of a running party: equal points at the top → roll once */
@@ -1057,7 +1064,7 @@ const Api = {
       if (!top || top.id !== mid) throw new UErr('ข้อมูลเปลี่ยนแล้ว ลองดูใหม่อีกครั้ง');
       const price = priceIn(root, v.itemId);
       addLog(root, { type: 'vault-deliver', by: actorId, partyId: pid, memberId: mid, itemId: v.itemId, price, before: m.points, after: m.points - price, order: vaultRank(root, v).map(x => x.id) });
-      m.points -= price; delete root.vault[vid]; return root;
+      m.points -= price; delete root.vault[vid]; dropSiblingRequests(root, v.itemId, mid); return root;
     });
   },
   /** admin: item was already handed over in-game (no party running) → deduct points, take it out of the vault
@@ -1070,7 +1077,7 @@ const Api = {
       const price = priceIn(root, v.itemId);
       if (m.points < price) throw new UErr(`${m.name} มีแต้มแค่ ${m.points} ไม่พอ ${price}`);
       addLog(root, { type: 'vault-deliver', by: actorId, admin: true, memberId: mid, itemId: v.itemId, price, before: m.points, after: m.points - price });
-      m.points -= price; delete root.vault[vid]; return root;
+      m.points -= price; delete root.vault[vid]; dropSiblingRequests(root, v.itemId, mid); return root;
     });
   },
   /** top requester doesn't want it → drop their request, next in line */
@@ -1078,7 +1085,7 @@ const Api = {
     await backend.transaction('', root => {
       ownerCheck(root.parties[pid], actorId);
       const v = root.vault && root.vault[vid]; if (!v) throw new UErr('ไม่พบของ');
-      if (v.requests) delete v.requests[mid]; return root;
+      dropSiblingRequests(root, v.itemId, mid); return root;
     });
   },
 
@@ -1175,7 +1182,7 @@ function seedData() {
 let DB = null;
 const UI = {
   login: null, reg: { name: '', job: '' }, menuOpen: false, regOpen: false, loginSearch: '', filter: 'mine', search: '',
-  boardSearch: '', boardJob: '', drafts: {}, histTab: 'done', autoLock: {}, renameOpen: false, renameText: '', renameJob: '', extraSearch: '', openHist: {},
+  boardSearch: '', boardJob: '', drafts: {}, histTab: 'done', autoLock: {}, renameOpen: false, vaultAdmin: false, renameText: '', renameJob: '', extraSearch: '', openHist: {},
   seenRolls: new Set(), loadedAt: Date.now(), rollQueue: [], rolling: false, demoPick: '',
 };
 const ss = { get: k => { try { return sessionStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { v == null ? sessionStorage.removeItem(k) : sessionStorage.setItem(k, v); } catch (e) {} } };
@@ -1197,7 +1204,7 @@ function iconFail(img) {
 }
 const iconHtml = (id, sm) => `<div class="icon${sm ? ' sm' : ''}"><img src="${iconUrl(id)}" alt="" loading="lazy" onerror="iconFail(this)"></div>`;
 const disabledBtn = (label, reason, cls = '') => `<button class="btn btn-block ${cls}" disabled>${label}</button><p class="reason">${esc(reason)}</p>`;
-const jobsText = it => (it.jobs ? it.jobs.join(', ') : it.cat === 'book' ? 'ทุกอาชีพ' : '');
+const jobsText = it => (it.jobs ? it.jobs.join(', ') : it.cat === 'book' || it.cat === 'weapon' ? 'ทุกอาชีพ' : '');
 /** the started party I opened (for vault actions) */
 const myRunningParty = () => vals(DB.parties).find(p => isLive(p) && p.createdBy === meId());
 
@@ -1624,13 +1631,14 @@ function viewParty(r) {
 /* ---- vault section on the party page (opener runs it) ---- */
 function vaultSectionHtml(p, isOwner) {
   if (!isLive(p)) return '';
-  const items = vals(DB.vault).filter(v => keys(v.requests).length);
+  // one card per item: identical copies share a queue, the opener hands them out one at a time
+  const seen = new Set(), items = vals(DB.vault).sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)).filter(v => keys(v.requests).length && !seen.has(v.itemId) && seen.add(v.itemId));
   if (!items.length) return '';
   let h = `<h2>ของในคลังที่มีคนขอ (${items.length})</h2><p class="muted">แต้มมากสุดได้ · แต้มเท่ากัน คนเปิดตี้กดสุ่ม${isOwner ? ' · เทรดในเกมก่อน แล้วค่อยกด "ส่งแล้ว"' : ' · คนเปิดตี้เป็นคนส่งของ'}</p>`;
   h += `<div class="cards-grid">`;
   items.forEach(v => {
     const pr = price(v.itemId), top = vaultTop(DB, v);
-    h += `<div class="card"><div class="item">${iconHtml(v.itemId)}<div><div class="item-name">${esc(itemOf(v.itemId).name)}</div><span class="price">${pr} แต้ม</span></div></div>
+    h += `<div class="card"><div class="item">${iconHtml(v.itemId)}<div><div class="item-name">${esc(itemOf(v.itemId).name)}${vaultCopies(DB, v.itemId).length > 1 ? ` <span class="qty-badge">×${vaultCopies(DB, v.itemId).length}</span>` : ''}</div><span class="price">${pr} แต้ม</span></div></div>
       <div class="mt"><b>คนขอ (เรียงตามแต้ม):</b>${rankHtml(vaultRank(DB, v), meId(), x => (x.ok ? '' : ' <span class="reason">แต้มไม่พอแล้ว</span>'))}</div>`;
     if (!top) h += `<p class="reason">ไม่มีใครแต้มพอแล้ว</p>`;
     else if (top.tie) {
@@ -1906,33 +1914,48 @@ function viewPoints(r) {
 
 /* ---- vault ---- */
 function viewVault() {
-  const m = me();
-  const list = vals(DB.vault).sort((a, b) => price(b.itemId) - price(a.itemId) || a.addedAt - b.addedAt);
-  let h = `<h1>คลังของ</h1><p class="lead">ของที่ไม่มีใครเอา · แต้มพอก็กด "ขอแลก" ได้ตลอด · ได้ของตอนมีตี้กำลังเล่น · ขอหลายคน แต้มมากสุดได้ (เท่ากันสุ่ม)</p>`;
-  if (m && isAdmin(m.id)) h += `<div class="admin-box"><div class="admin-head">🛠 เพิ่มของเข้าคลัง (แอดมิน) <span>เช่น ของที่ดรอปแต่ไม่ได้บันทึกในเว็บ</span></div>
+  const m = me(), admin = m && isAdmin(m.id), tools = admin && UI.vaultAdmin;
+  const groups = {}; vals(DB.vault).forEach(v => { (groups[v.itemId] = groups[v.itemId] || []).push(v); });
+  const list = vals(groups).map(cs => cs.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)))
+    .sort((a, b) => price(b[0].itemId) - price(a[0].itemId) || a[0].addedAt - b[0].addedAt);
+  const total = vals(DB.vault).length;
+  let h = `<h1>คลังของ</h1><p class="lead">ของที่ไม่มีใครเอา · แต้มพอก็กด "ขอแลก" ได้ตลอด · ได้ของตอนมีตี้กำลังเล่น · ขอหลายคน แต้มมากสุดได้ (เท่ากันสุ่ม) · มีหลายชิ้น แต้มมากสุดตามจำนวนชิ้นได้</p>`;
+  if (admin) h += `<button class="btn ${tools ? 'btn-primary' : 'btn-outline'} btn-block" data-act="vault-admin-toggle" aria-pressed="${!!tools}">🛠 ${tools ? 'ปิดเครื่องมือแอดมิน' : 'เปิดเครื่องมือแอดมิน'}</button>`;
+  if (tools) h += `<div class="admin-box mt"><div class="admin-head">🛠 เพิ่มของเข้าคลัง (แอดมิน) <span>เช่น ของที่ดรอปแต่ไม่ได้บันทึกในเว็บ</span></div>
     <div class="admin-row"><select id="va-item"><option value="">เลือกของ</option>${ITEMS.filter(it => it.id !== NECK).map(it => `<option value="${it.id}">${esc(it.name)} (${price(it.id)} แต้ม)</option>`).join('')}</select>
       <select id="va-qty" style="flex:0 0 90px">${[1, 2, 3, 4, 5].map(n => `<option value="${n}">${n} ชิ้น</option>`).join('')}</select>
       <button class="btn btn-primary btn-sm" data-act="vault-add">+ เพิ่มเข้าคลัง</button></div></div>`;
-  if (!list.length) return h + `<div class="card">คลังว่าง</div>`;
-  list.forEach(v => {
-    const it = itemOf(v.itemId), reqIds = keys(v.requests);
-    h += `<div class="card"><div class="item">${iconHtml(v.itemId)}<div><div class="item-name">${esc(it.name)}</div><div class="item-type">${esc(it.type)}${jobsText(it) ? ' · ' + esc(jobsText(it)) : ''}</div><span class="price">${price(v.itemId)} แต้ม</span>
-      <div class="muted">เข้าคลังเมื่อ ${fmtDate(v.addedAt)}</div></div></div>`;
-    {
-      if (reqIds.length) h += `<div class="mt"><b>คนขอ ${reqIds.length} คน (เรียงตามแต้ม):</b></div>${rankHtml(vaultRank(DB, v), m && m.id, x => (x.ok ? '' : ' <span class="reason">แต้มไม่พอแล้ว</span>'))}`;
-      else h += `<p class="mt muted">ยังไม่มีใครขอ</p>`;
-      h += '<div class="mt">';
-      if (!m) h += `<button class="btn btn-primary btn-block" data-act="login">เลือกชื่อก่อนขอ</button>`;
-      else if (v.requests && v.requests[m.id]) h += `<div class="card green" style="margin:0 0 10px"><b>คุณขอแล้ว ✓</b> ${vaultStatusText(v, m.id)}</div><button class="btn btn-outline-red btn-block" data-act="vault-cancel" data-id="${v.id}">ยกเลิกที่ขอ</button>`;
-      else { const e = eligibility(DB, m, v.itemId); h += e.ok ? `<button class="btn btn-primary btn-block" data-act="vault-request" data-id="${v.id}">ขอแลก</button><p class="reason ok">✓ แต้มพอ</p>` : disabledBtn('ขอแลก', e.reason); }
-      h += '</div>';
-    }
-    if (m && isAdmin(m.id)) h += `<div class="admin-row mt"><select id="vg-mem-${v.id}"><option value="">ส่งให้ใครไปแล้ว (แอดมิน)</option>${vals(DB.members).sort((a, b) => a.name.localeCompare(b.name, 'th')).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.job)} · ${x.points} แต้ม</option>`).join('')}</select>
+  if (!list.length) return h + `<div class="card mt">คลังว่าง</div>`;
+  h += `<p class="muted mt">${list.length} รายการ · รวม ${total} ชิ้น</p>`;
+  list.forEach(cs => {
+    const v = cs[0], n = cs.length, it = itemOf(v.itemId), mv = mergedVault(cs), rank = vaultRank(DB, mv), reqIds = keys(mv.requests);
+    const winners = new Set(rank.filter(x => x.ok).slice(0, n).map(x => x.id));
+    const mineV = m && cs.find(c => c.requests && c.requests[m.id]);
+    h += `<div class="card"><div class="item">${iconHtml(v.itemId)}<div><div class="item-name">${esc(it.name)}${n > 1 ? ` <span class="qty-badge">×${n}</span>` : ''}</div><div class="item-type">${esc(it.type)}${jobsText(it) ? ' · ' + esc(jobsText(it)) : ''}</div><span class="price">${price(v.itemId)} แต้ม${n > 1 ? ' / ชิ้น' : ''}</span>
+      <div class="muted">${n > 1 ? `มี ${n} ชิ้น · ` : ''}เข้าคลังเมื่อ ${fmtDate(v.addedAt)}</div></div></div>`;
+    if (reqIds.length) h += `<div class="mt"><b>คนขอ ${reqIds.length} คน (เรียงตามแต้ม)${n > 1 ? ` · ${n} อันดับแรกได้` : ''}:</b></div>${rankHtml(rank, m && m.id, x => (!x.ok ? ' <span class="reason">แต้มไม่พอแล้ว</span>' : n > 1 && winners.has(x.id) ? ' <span class="reason ok">✓ ได้</span>' : ''))}`;
+    else h += `<p class="mt muted">ยังไม่มีใครขอ</p>`;
+    h += '<div class="mt">';
+    if (!m) h += `<button class="btn btn-primary btn-block" data-act="login">เลือกชื่อก่อนขอ</button>`;
+    else if (mineV) h += `<div class="card green" style="margin:0 0 10px"><b>คุณขอแล้ว ✓</b> ${vaultGroupStatus(cs, m.id)}</div><button class="btn btn-outline-red btn-block" data-act="vault-cancel" data-id="${mineV.id}">ยกเลิกที่ขอ</button>`;
+    else { const e = eligibility(DB, m, v.itemId); h += e.ok ? `<button class="btn btn-primary btn-block" data-act="vault-request" data-id="${v.id}">ขอแลก${n > 1 ? ` (มี ${n} ชิ้น)` : ''}</button><p class="reason ok">✓ แต้มพอ</p>` : disabledBtn('ขอแลก', e.reason); }
+    h += '</div>';
+    if (tools) h += `<div class="admin-box mt"><div class="admin-head">🛠 แอดมิน${n > 1 ? ` <span>ทำทีละ 1 ชิ้น</span>` : ''}</div><div class="admin-row"><select id="vg-mem-${v.id}"><option value="">ส่งให้ใครไปแล้ว</option>${vals(DB.members).sort((a, b) => a.name.localeCompare(b.name, 'th')).map(x => `<option value="${x.id}">${esc(x.name)} · ${esc(x.job)} · ${x.points} แต้ม</option>`).join('')}</select>
       <button class="btn btn-outline btn-sm" data-act="vault-give" data-id="${v.id}">บันทึกว่าส่งแล้ว</button></div>
-      <button class="btn btn-outline-red btn-sm mt" data-act="vault-remove" data-id="${v.id}">เอาออกจากคลัง (แอดมิน)</button>`;
+      <button class="btn btn-outline-red btn-sm mt" data-act="vault-remove" data-id="${v.id}">เอาออกจากคลัง${n > 1 ? ' 1 ชิ้น' : ''}</button></div>`;
     h += `</div>`;
   });
   return h;
+}
+/** my standing in a group of identical vault items (n copies → top n get one each) */
+function vaultGroupStatus(copies, mid) {
+  if (copies.length === 1) return vaultStatusText(copies[0], mid);
+  const n = copies.length, ok = vaultRank(DB, mergedVault(copies)).filter(x => x.ok), i = ok.findIndex(x => x.id === mid);
+  if (i < 0) return 'แต้มไม่พอแล้ว';
+  const last = ok[n - 1], cut = ok[n];   // last one who gets a copy / first one who doesn't
+  if (cut && last && ok[i].pts === cut.pts && cut.pts === last.pts) return `แต้มเท่ากับคนอื่นตรงอันดับที่ ${n} · คนเปิดตี้จะสุ่มตอนมีตี้`;
+  if (i < n) return `ตอนนี้อันดับ ${i + 1} · มี ${n} ชิ้น ได้แน่ ✓ ได้ของตอนมีตี้กำลังเล่น (คนเปิดตี้ส่งให้)`;
+  return `ตอนนี้อันดับ ${i + 1} · มี ${n} ชิ้น · ถ้าคนข้างหน้าไม่รับ จะถึงคุณ`;
 }
 
 /* ---- history ---- */
@@ -2323,6 +2346,7 @@ const ACT = {
     if (await confirmBox({ title: `${esc(shortName(v.itemId))} → ${esc(mm.name)}?`, body: `บันทึกว่าส่งให้ในเกมแล้ว · เอาออกจากคลัง<br>หัก ${pr} แต้ม: ${mm.points} → <b>${mm.points - pr}</b>${jobOk(itemOf(v.itemId), mm.job) ? '' : `<br>⚠️ ${esc(mm.job)} ใช้ชิ้นนี้ไม่ได้`}`, ok: 'หักแต้ม · ส่งแล้ว', cancel: 'ไม่' }))
       run(() => Api.vaultGive(v.id, mid, meId()), `${mm.name} ได้${thName(v.itemId)} หัก ${pr} แต้มแล้ว ✓`);
   },
+  'vault-admin-toggle': () => { UI.vaultAdmin = !UI.vaultAdmin; render(); },
   'vault-request': async el => { const v = DB.vault[el.dataset.id]; if (await confirmBox({ title: `ขอ ${esc(shortName(v.itemId))}?`, body: `ราคา ${price(v.itemId)} แต้ม · ตอนนี้ยังไม่หักแต้ม<br>ได้ของตอนมีตี้กำลังเล่น · ถ้ามีคนขอหลายคน แต้มมากสุดได้`, ok: 'ขอเลย' })) run(() => Api.vaultRequest(v.id, meId()), `ขอ${thName(v.itemId)}แล้ว ✓`); },
   'vault-cancel': async el => { const v = DB.vault[el.dataset.id]; if (await confirmBox({ title: `ยกเลิกที่ขอ ${esc(shortName(v.itemId))}?`, ok: 'ยกเลิกที่ขอ', okClass: 'btn-danger', cancel: 'ไม่ยกเลิก' })) run(() => Api.vaultCancel(v.id, meId()), 'ยกเลิกแล้ว ✓'); },
   'vault-tie': async el => {
