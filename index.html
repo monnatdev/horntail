@@ -122,6 +122,9 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step.done .step-title{color:var(--green-t)}
 .step .note{margin:6px 0 0}
 .tag-remote{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;background:var(--amber-l);color:var(--amber-t);border:1px solid var(--amber-b);font-size:12px;font-weight:700;vertical-align:1px}
+.card.wish-banner{margin:18px 0 6px}
+.opener-group{border-left:3px solid var(--line2);padding-left:12px;margin:0 0 16px}
+.opener-head{font-size:15px;color:var(--heading);margin:0 0 8px}
 .card.remote{border:2px dashed var(--amber-b);background:var(--amber-l)}
 .vault-list{display:grid;gap:8px}
 .vault-row{display:grid;grid-template-columns:44px 1fr auto 14px;align-items:center;gap:10px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;box-shadow:var(--shadow-sm)}
@@ -686,12 +689,20 @@ const weekday = key => dayDate(key).toLocaleDateString('th-TH', { weekday: 'long
 /** "(วันนี้)" / "(พรุ่งนี้)" next to a day */
 const dayRel = key => { const t = gameDay(Date.now()); return key === t ? 'วันนี้' : key === addDays(t, 1) ? 'พรุ่งนี้' : key === addDays(t, -1) ? 'เมื่อวาน' : ''; };
 const dayLabel = key => new Date(+key.slice(0, 4), +key.slice(4, 6) - 1, +key.slice(6, 8)).toLocaleDateString('th-TH', { weekday: 'long', day: 'numeric', month: 'short', year: '2-digit' });
-/** "ตี้ 17 พ.ย. 69 · รอบที่ 2" (falls back to raw id for old-format ids) */
+/** round number among this opener's parties of that day (stored when opened; computed for older parties) */
+function ownRound(p, db = (typeof DB !== 'undefined' ? DB : null)) {
+  if (p.ownRound) return Number(p.ownRound);
+  if (!p.createdBy) return partyRound(p);
+  const day = partyDay(p), same = vals((db && db.parties) || {}).filter(x => x.createdBy === p.createdBy && x.status !== 'cancelled' && partyDay(x) === day).sort((a, b) => partyRound(a) - partyRound(b));
+  const i = same.findIndex(x => x.id === p.id); return i >= 0 ? i + 1 : partyRound(p);
+}
+const partyDate = day => `ตี้ ${weekday(day)} ${dayDate(day).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })}`;
+/** "ตี้ จันทร์ 7 ธ.ค. 69 · รัก รอบที่ 2" (imported parties: "· รอบที่ N"; old-format ids: raw id) */
 function partyName(pid) {
   const p = (typeof DB !== 'undefined' && DB && DB.parties && DB.parties[pid]) || { id: pid };
   if (!p.day && !/^party-\d{8}-\d+$/.test(pid || '')) return `ตี้ #${pid}`;
   const day = partyDay(p);
-  return `ตี้ ${weekday(day)} ${dayDate(day).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })} · รอบที่ ${partyRound(p)}`;
+  return p.createdBy ? `${partyDate(day)} · ${nameOf(p.createdBy)} รอบที่ ${ownRound(p)}` : `${partyDate(day)} · รอบที่ ${partyRound(p)}`;
 }
 const addLog = (root, entry) => { root.log = root.log || {}; const id = newId('l', 8); root.log[id] = { id, at: Date.now(), ...entry }; };
 
@@ -740,8 +751,9 @@ const Api = {
       const used = new Set(vals(all).filter(x => x.status !== 'cancelled' && partyDay(x) === day).map(partyRound));
       let n = 1; while (used.has(n) || (all[`party-${day}-${n}`] && all[`party-${day}-${n}`].status !== 'cancelled')) n++;
       id = `party-${day}-${n}`;
-      all[id] = { id, createdAt: now, createdBy: mid, status: 'started', startedAt: now, members: { [mid]: now }, slots: { [mid]: 1 }, groupCount: 1, lowerCount: 1, ...(time ? { time } : {}), ...(note ? { note } : {}) };   // join + book right away
-      addLog(root, { type: 'party-open', by: mid, partyId: id, name: `ตี้ ${weekday(day)} ${dayDate(day).toLocaleDateString('th-TH', { day: 'numeric', month: 'short', year: '2-digit' })} · รอบที่ ${n}` });
+      const own = vals(all).filter(x => x.createdBy === mid && x.status !== 'cancelled' && partyDay(x) === day).length + 1;   // รอบที่ of this opener today
+      all[id] = { id, ownRound: own, createdAt: now, createdBy: mid, status: 'started', startedAt: now, members: { [mid]: now }, slots: { [mid]: 1 }, groupCount: 1, lowerCount: 1, ...(time ? { time } : {}), ...(note ? { note } : {}) };   // join + book right away
+      addLog(root, { type: 'party-open', by: mid, partyId: id, name: `${partyDate(day)} · ${nameOf(mid)} รอบที่ ${own}` });
       return root;
     });
     return id;
@@ -1377,21 +1389,27 @@ function partyStatus(p) {
   return isLive(p) ? (p.locked ? '<span class="pill st-locked">🔒 ปิดจองแล้ว · ลงบอส</span>' : '<span class="pill st-open">🟢 เปิดรับคน · จองของได้</span>') : p.status === 'cancelled' ? '<span class="pill st-cancel">✕ ยกเลิกแล้ว</span>' : '<span class="pill st-done">🏁 จบแล้ว</span>';
 }
 
+/** one day's parties grouped by who opened them; groups ordered by their earliest round, cards: running first, then by round */
+function openerGroups(ps) {
+  const g = {}; ps.forEach(p => { (g[p.createdBy] = g[p.createdBy] || []).push(p); });
+  return Object.entries(g).map(([by, list]) => [by, list.sort((a, b) => (a.status === 'done') - (b.status === 'done') || partyRound(a) - partyRound(b))])
+    .sort((a, b) => Math.min(...a[1].map(partyRound)) - Math.min(...b[1].map(partyRound)));
+}
 function viewHome() {
   const today = gameDay(Date.now());
   const live = vals(DB.parties).filter(p => isLive(p) || (p.status === 'done' && !p.imported && partyDay(p) === today));
   const days = {}; live.forEach(p => { (days[partyDay(p)] = days[partyDay(p)] || []).push(p); });
-  const partyCard = p => `<div class="card row-between party-card ${partyState(p)} ${p.status === 'done' ? 'party-done' : ''}"><div><b>${esc(partyName(p.id))}</b> ${partyStatus(p)}<div class="muted">${p.time ? `⏰ ${esc(p.time)} · ` : ''}${keys(p.members).length} คน · ${esc(nameOf(p.createdBy))} เป็นคนเปิด</div>${p.note ? `<div class="muted">📝 ${esc(p.note)}</div>` : ''}</div>
+  const partyCard = p => `<div class="card row-between party-card ${partyState(p)} ${p.status === 'done' ? 'party-done' : ''}"><div><b>รอบที่ ${ownRound(p)}</b> ${partyStatus(p)}<div class="muted">${p.time ? `⏰ ${esc(p.time)} · ` : ''}${keys(p.members).length} คน</div>${p.note ? `<div class="muted">📝 ${esc(p.note)}</div>` : ''}</div>
       <button class="btn btn-outline" data-act="go" data-to="#${p.id}">เข้าไปดู</button></div>`;
   const liveHtml = Object.keys(days).sort().map(k => `<h2>${esc(dayLabel(k))}${dayRel(k) ? ` <span class="day-count">${dayRel(k)}</span>` : ''}</h2>` +
-    days[k].sort((a, b) => (a.status === 'done') - (b.status === 'done') || partyRound(a) - partyRound(b)).map(partyCard).join('')).join('');
+    openerGroups(days[k]).map(([by, ps]) => `<section class="opener-group"><div class="opener-head">👤 <b>${esc(nameOf(by))}</b> เป็นคนเปิด <span class="muted">· ${ps.length} ตี้</span></div>${ps.map(partyCard).join('')}</section>`).join('')).join('');
   const tile = (title, desc, attrs) => `<button class="tile" ${attrs}><span class="tile-title">${title}</span><span class="tile-desc">${desc}</span></button>`;
   return `<h1>จองของบอส Horntail</h1><p class="lead">เปิดตี้ ส่งลิงก์ให้เพื่อน แล้วจองของที่อยากได้ ระบบดูแต้มและนับแต้มให้</p>
     <div class="hero-actions">
       <button class="btn btn-primary btn-xl btn-block" data-act="new-party">เปิดตี้ใหม่</button>
       <button class="btn btn-outline btn-xl btn-block" data-act="go-me">ดูแต้มของฉัน</button>
     </div>
-    ${me() && wishOf(DB, meId()) ? `<div class="card remote mt row-between"><div>📮 คุณฝากจอง <b>${esc(shortName(wishOf(DB, meId()).itemId))}</b> ไว้</div><button class="btn btn-outline btn-sm" data-act="go-me">ดู / ยกเลิก</button></div>` : ''}
+    ${me() && wishOf(DB, meId()) ? `<div class="card remote wish-banner row-between"><div>📮 คุณฝากจอง <b>${esc(shortName(wishOf(DB, meId()).itemId))}</b> ไว้</div><button class="btn btn-outline btn-sm" data-act="go-me">ดู / ยกเลิก</button></div>` : ''}
     ${liveHtml}
     <button class="btn btn-outline btn-block mt2" data-act="menu-toggle" aria-expanded="${UI.menuOpen}">${UI.menuOpen ? 'ซ่อนเมนู ▴' : 'เมนูอื่นๆ (กติกา คลังของ ประวัติ) ▾'}</button>
     ${!UI.menuOpen ? '' : `<div class="menu-grid mt">
