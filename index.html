@@ -123,8 +123,13 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step .note{margin:6px 0 0}
 .tag-remote{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;background:var(--amber-l);color:var(--amber-t);border:1px solid var(--amber-b);font-size:12px;font-weight:700;vertical-align:1px}
 .card.wish-banner{margin:18px 0 6px}
-.opener-group{border-left:3px solid var(--line2);padding-left:12px;margin:0 0 16px}
-.opener-head{font-size:15px;color:var(--heading);margin:0 0 8px}
+/* one box per opener: colored frame + header bar, the opener's rounds inside */
+.opener-group{--oc:#4f7cff;border:2px solid var(--oc);border-radius:18px;margin:0 0 18px;overflow:hidden;background:color-mix(in srgb,var(--oc) 6%,var(--bg))}
+.opener-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;background:color-mix(in srgb,var(--oc) 22%,var(--surface));border-bottom:2px solid var(--oc);font-size:15px;color:var(--heading)}
+.opener-head .oname{font-size:19px;font-weight:800}
+.opener-head .ocount{font-size:13px;font-weight:700;padding:1px 10px;border-radius:999px;background:var(--oc);color:#fff;white-space:nowrap}
+.opener-body{padding:10px}
+.opener-body .card:last-child{margin-bottom:0}
 .card.remote{border:2px dashed var(--amber-b);background:var(--amber-l)}
 .vault-list{display:grid;gap:8px}
 .vault-row{display:grid;grid-template-columns:44px 1fr auto 14px;align-items:center;gap:10px;width:100%;padding:10px 12px;border:1px solid var(--line);border-radius:14px;background:var(--surface);color:var(--text);font:inherit;text-align:left;cursor:pointer;box-shadow:var(--shadow-sm)}
@@ -1390,6 +1395,9 @@ function partyStatus(p) {
 }
 
 /** one day's parties grouped by who opened them; groups ordered by their earliest round, cards: running first, then by round */
+/** steady color per opener (same person → same color every day) */
+const OPENER_COLORS = ['#4f7cff', '#d4a017', '#2a9d72', '#a35cd6', '#e0702e', '#1aa3b8'];
+const openerColor = id => OPENER_COLORS[[...String(id)].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % OPENER_COLORS.length];
 function openerGroups(ps) {
   const g = {}; ps.forEach(p => { (g[p.createdBy] = g[p.createdBy] || []).push(p); });
   return Object.entries(g).map(([by, list]) => [by, list.sort((a, b) => (a.status === 'done') - (b.status === 'done') || partyRound(a) - partyRound(b))])
@@ -1402,7 +1410,7 @@ function viewHome() {
   const partyCard = p => `<div class="card row-between party-card ${partyState(p)} ${p.status === 'done' ? 'party-done' : ''}"><div><b>รอบที่ ${ownRound(p)}</b> ${partyStatus(p)}<div class="muted">${p.time ? `⏰ ${esc(p.time)} · ` : ''}${keys(p.members).length} คน</div>${p.note ? `<div class="muted">📝 ${esc(p.note)}</div>` : ''}</div>
       <button class="btn btn-outline" data-act="go" data-to="#${p.id}">เข้าไปดู</button></div>`;
   const liveHtml = Object.keys(days).sort().map(k => `<h2>${esc(dayLabel(k))}${dayRel(k) ? ` <span class="day-count">${dayRel(k)}</span>` : ''}</h2>` +
-    openerGroups(days[k]).map(([by, ps]) => `<section class="opener-group"><div class="opener-head">👤 <b>${esc(nameOf(by))}</b> เป็นคนเปิด <span class="muted">· ${ps.length} ตี้</span></div>${ps.map(partyCard).join('')}</section>`).join('')).join('');
+    openerGroups(days[k]).map(([by, ps]) => `<section class="opener-group" style="--oc:${openerColor(by)}"><div class="opener-head"><span>👤 <span class="oname">${esc(nameOf(by))}</span> เป็นคนเปิด</span><span class="ocount">${ps.length} ตี้</span></div><div class="opener-body">${ps.map(partyCard).join('')}</div></section>`).join('')).join('');
   const tile = (title, desc, attrs) => `<button class="tile" ${attrs}><span class="tile-title">${title}</span><span class="tile-desc">${desc}</span></button>`;
   return `<h1>จองของบอส Horntail</h1><p class="lead">เปิดตี้ ส่งลิงก์ให้เพื่อน แล้วจองของที่อยากได้ ระบบดูแต้มและนับแต้มให้</p>
     <div class="hero-actions">
@@ -1950,8 +1958,9 @@ function viewVault(r = {}) {
   const back = `<button class="btn btn-outline btn-block mt" data-act="go" data-to="#/vault">‹ กลับไปคลังของ</button>`;
   if (r.arg) {   // #/vault/<itemId>: one item
     const cs = vaultCopies(DB, r.arg);
-    if (!cs.length) return `<h1>คลังของ</h1><div class="card">ของชิ้นนี้ไม่อยู่ในคลังแล้ว (มีคนได้ไปแล้ว หรือถูกเอาออก)</div>${back}`;
-    return `<p class="mt"><a href="#/vault" class="back-link">‹ คลังของ</a></p>${toggle}<div class="mt">${vaultItemHtml(cs, m, tools)}</div>${back}`;
+    const hist = vaultHistoryHtml(Number(r.arg), false);
+    if (!cs.length) return `<h1>${esc(itemOf(r.arg).name)}</h1><div class="card">ตอนนี้ไม่มีในคลังแล้ว</div>${hist}${back}`;
+    return `<p class="mt"><a href="#/vault" class="back-link">‹ คลังของ</a></p>${toggle}<div class="mt">${vaultItemHtml(cs, m, tools)}</div>${hist}${back}`;
   }
   const groups = {}; vals(DB.vault).forEach(v => { (groups[v.itemId] = groups[v.itemId] || []).push(v); });
   const list = vals(groups).map(cs => cs.sort((a, b) => (a.addedAt || 0) - (b.addedAt || 0)))
@@ -1963,13 +1972,24 @@ function viewVault(r = {}) {
     <div class="admin-row"><select id="va-item"><option value="">เลือกของ</option>${ITEMS.filter(it => it.id !== NECK).map(it => `<option value="${it.id}">${esc(it.name)} (${price(it.id)} แต้ม)</option>`).join('')}</select>
       <select id="va-qty" style="flex:0 0 90px">${[1, 2, 3, 4, 5].map(n => `<option value="${n}">${n} ชิ้น</option>`).join('')}</select>
       <button class="btn btn-primary btn-sm" data-act="vault-add">+ เพิ่มเข้าคลัง</button></div></div>`;
-  if (!list.length) return h + `<div class="card mt">คลังว่าง</div>`;
+  if (!list.length) return h + `<div class="card mt">คลังว่าง</div>` + vaultHistoryHtml(0, true);
   h += `<p class="muted mt">${list.length} รายการ · รวม ${total} ชิ้น · กดที่ของเพื่อขอแลก${tools ? ' / จัดการ' : ''}</p><div class="vault-list">`;
   list.forEach(cs => {
     const v = cs[0], n = cs.length, mine = m && cs.some(c => c.requests && c.requests[m.id]);
     h += `<button class="vault-row" data-act="go" data-to="#/vault/${v.itemId}">${iconHtml(v.itemId, true)}<span class="vr-name">${esc(itemOf(v.itemId).name)}${n > 1 ? ` <span class="qty-badge">×${n}</span>` : ''}</span>
       <span class="vr-side"><span class="price">${price(v.itemId)} แต้ม</span>${mine ? '<span class="vr-mine">✓ ขอแล้ว</span>' : ''}</span><span class="vr-go" aria-hidden="true">›</span></button>`;
   });
+  return h + `</div>` + vaultHistoryHtml(0, true);
+}
+/** who got what from the vault (log 'vault-deliver': party hand-overs + admin records), newest first
+ *  itemId = 0 → every item (last 15, names link to the item page) */
+function vaultHistoryHtml(itemId, all) {
+  const LIMIT = 15;
+  const ls = vals(DB.log).filter(l => l.type === 'vault-deliver' && (all || Number(l.itemId) === itemId)).sort((a, b) => b.at - a.at);
+  let h = `<h2>${all ? 'ประวัติแลกจากคลัง (ล่าสุด)' : 'ประวัติคนแลกชิ้นนี้'}</h2>`;
+  if (!ls.length) return h + `<div class="card muted">ยังไม่มีใครแลก${all ? 'ของจากคลัง' : 'ชิ้นนี้'}</div>`;
+  h += `<div class="card">` + ls.slice(0, all ? LIMIT : ls.length).map(l => `<div class="list-row row-between"><div>${all ? `<a href="#/vault/${l.itemId}" class="back-link">${esc(shortName(l.itemId))}</a> → ` : ''}<b>${esc(nameOf(l.memberId))}</b> <span class="muted">· −${l.price} แต้ม${l.admin ? ' · แอดมินบันทึก' : ''}</span></div><span class="muted">${fmtDate(l.at)}</span></div>`).join('');
+  if (all && ls.length > LIMIT) h += `<p class="muted mt">แสดง ${LIMIT} รายการล่าสุด จากทั้งหมด ${ls.length} · ดูทั้งหมดได้ที่ ประวัติ → บันทึก</p>`;
   return h + `</div>`;
 }
 /** one vault item (all copies) with request button, ranking and admin tools */
