@@ -254,6 +254,7 @@ table.tbl{width:100%;border-collapse:separate;border-spacing:0;font-size:15px;ba
 
 .rules ol{padding-left:22px;font-size:15px;margin:0}.rules li{margin-bottom:8px}.rules li:last-child{margin-bottom:0}
 
+.opener-meme{display:block;max-width:100%;max-height:220px;border-radius:12px;margin:-6px 0 14px;border:1px solid var(--line)}
 .party-info{display:inline-flex;flex-wrap:wrap;gap:4px 10px;background:var(--surface);border:1px solid var(--line);border-left:4px solid var(--gold);border-radius:10px;padding:6px 12px;font-size:15px;margin:-8px 0 14px}
 input[type=time]{font:inherit;font-size:16px;min-height:44px;width:100%;max-width:200px;padding:6px 12px;border:1px solid var(--line2);border-radius:10px;background:var(--surface);color:var(--text)}
 
@@ -1566,12 +1567,18 @@ function rosterHtml(p, m, isOwner) {
   h += side('up', 'บน', upperIds(p)) + side('down', 'ล่าง', lowerIds(p));
   return h;
 }
+/** just-for-fun picture on parties opened by certain people (matched by display name) */
+const OPENER_MEMES = { 'มาย': 'img/opener-may.webp', 'รัก': 'img/opener-rak.webp' };
+function openerMemeHtml(p) {
+  const src = !p.imported && OPENER_MEMES[String(nameOf(p.createdBy) || '').trim()];
+  return src ? `<img class="opener-meme" src="${src}" alt="" loading="lazy">` : '';
+}
 function viewParty(r) {
   const p = DB.parties[r.pid];
   if (!p) return `<h1>ไม่เจอตี้นี้</h1><p class="lead">ตี้นี้อาจถูกยกเลิกไปแล้ว หรือลิงก์ผิด ลองขอลิงก์ใหม่จากคนเปิดตี้</p><button class="btn btn-primary btn-block" data-act="home">กลับหน้าแรก</button>`;
   const m = me(), isMember = m && p.members[m.id], isOwner = m && canManage(p, m.id);
   const memberIds = keys(p.members).sort((a, b) => p.members[a] - p.members[b]);
-  let h = `<h1>${esc(partyName(p.id))}</h1><p class="lead">${partyStatus(p)} · ${p.imported ? 'นำเข้าจากระบบเก่า' : esc(nameOf(p.createdBy)) + ' เป็นคนเปิด'} · ${memberIds.length} คน</p>${partyInfo(p) ? `<div class="party-info">${partyInfo(p)}</div>` : ''}`;
+  let h = `<h1>${esc(partyName(p.id))}</h1><p class="lead">${partyStatus(p)} · ${p.imported ? 'นำเข้าจากระบบเก่า' : esc(nameOf(p.createdBy)) + ' เป็นคนเปิด'} · ${memberIds.length} คน</p>${partyInfo(p) ? `<div class="party-info">${partyInfo(p)}</div>` : ''}${openerMemeHtml(p)}`;
 
   if (p.status === 'cancelled') return h + `<div class="card red"><b class="card-title">ตี้นี้ยกเลิกแล้ว</b><p class="muted">${p.cancelledAt ? fmtDate(p.cancelledAt) + ' · ' : ''}ไม่มีใครได้แต้ม ของที่จองไว้ยกเลิกหมด</p></div><button class="btn btn-primary btn-block" data-act="home">กลับหน้าแรก</button>`;
 
