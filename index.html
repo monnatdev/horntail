@@ -289,8 +289,6 @@ input[type=time]{font:inherit;font-size:16px;min-height:44px;width:100%;max-widt
 tr.tap{cursor:pointer}
 tr.tap:hover td{background:var(--blue-l)}
 
-.card.reserve{border-style:dashed}
-.card.reserve .seat-no{width:auto;padding:0 6px}
 
 /* item filter tabs */
 .filter-label{font-size:14px;font-weight:600;margin:0 0 6px}
@@ -561,8 +559,12 @@ function hashPin(mid, pin) { // demo-grade only (not real security)
 const priceIn = (db, id) => { const p = db.prices && db.prices[id]; return p != null ? Number(p) : defaultPrice(id); };
 const jobOk = (item, job) => !item.jobs || item.jobs.includes(job);
 const MAX_BOOK = 3;   // bookings per member per party (total price ≤ points)
-const REMOTE_MAX = 1;   // not playing this run but booking anyway: 1 item, same points race, no +1, no necklace (can't be traded)
+/** ฝากจอง: members[mid].wish = { itemId, at } — 1 item, set once. Every running party the member isn't playing in
+ *  counts it as a booking (same points race, no +1). Frozen into p.bookings at lock; cleared once they win it. */
 const isRemote = (p, mid) => !!mid && !(p.members && p.members[mid]);
+const wishOf = (db, mid) => (db.members && db.members[mid] && db.members[mid].wish) || null;
+/** members whose wish applies to this party right now (not playing, job ok, enough points) */
+const wishersFor = (db, p) => keys(db.members || {}).filter(id => { const w = wishOf(db, id); return w && ITEM[w.itemId] && isRemote(p, id) && eligibility(db, db.members[id], w.itemId).ok; });
 const remoteBookers = p => keys(p.bookings || {}).filter(id => isRemote(p, id) && myBookings(p, id).length);
 const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot/points are shared by the whole run)
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
@@ -578,8 +580,6 @@ const groupIds = p => [...upperIds(p), ...lowerIds(p)];
 const hasGroup = (p, g) => groupIds(p).includes(Number(g));
 const groupCount = p => groupIds(p).length;
 const groupName = g => (g > SIDE_MAX ? `ล่าง · ปาร์ตี้ ${g - SIDE_MAX}` : `บน · ปาร์ตี้ ${g}`);
-/** รายชื่อสำรอง: p.reserves[mid] = signedUpAt (first come first listed) */
-const reserveIds = p => keys(p.reserves || {}).sort((a, b) => p.reserves[a] - p.reserves[b]);
 /** take someone out of the run (kick before lock / absent after lock): seat, leader, bookings, necklace order */
 function dropMember(p, mid) {
   dropLeader(p, mid); delete p.members[mid]; if (p.slots) delete p.slots[mid]; if (p.bookings) delete p.bookings[mid];
@@ -624,8 +624,7 @@ function canBook(db, p, member, itemId) {
   const e = eligibility(db, member, itemId); if (!e.ok) return e;
   const mine = myBookings(p, member.id), remote = isRemote(p, member.id);
   if (mine.includes(Number(itemId))) return { ok: false, reason: 'จองชิ้นนี้แล้ว' };
-  if (remote && Number(itemId) === NECK) return { ok: false, reason: 'สร้อยฮอลเทรดไม่ได้ ต้องลงเองถึงจะจองได้' };
-  if (remote && mine.length >= REMOTE_MAX) return { ok: false, reason: `ไม่ได้ลงรอบนี้ จองได้ ${REMOTE_MAX} ชิ้น` };
+  if (remote) return { ok: false, reason: 'คุณไม่ได้อยู่ในตี้นี้ (ไม่ได้ลง ใช้ "ฝากจอง" ในหน้าแต้มของฉัน)' };
   if (mine.length >= MAX_BOOK) return { ok: false, reason: `จองครบ ${MAX_BOOK} ชิ้นแล้ว` };
   const total = bookedTotal(db, p, member.id) + priceIn(db, itemId);
   if (total > member.points) return { ok: false, reason: `แต้มไม่พอ (จองรวม ${total} แต้ม แต่มี ${member.points})` };
@@ -749,7 +748,7 @@ const Api = {
       if (!g) throw new UErr('ทุกปาร์ตี้เต็มแล้ว (หรือเหลือแต่ที่ของ Dark Knight / Bishop) รอคนเปิดตี้เพิ่มปาร์ตี้');
       if (!hasGroup(p, g)) throw new UErr('ไม่มีปาร์ตี้นี้');
       const why = seatBlock(root, p, g, job); if (why) throw new UErr(why);
-      p.members[mid] = Date.now(); p.slots[mid] = g; if (p.reserves) delete p.reserves[mid];
+      p.members[mid] = Date.now(); p.slots[mid] = g;
       if (lead && !leaderOf(p, g)) { p.leaders = p.leaders || {}; p.leaders['g' + g] = mid; }
       return root;
     });
@@ -861,54 +860,17 @@ const Api = {
     });
   },
 
-  /** รายชื่อสำรอง: anyone not in the run can sign up any time before the result */
-  async reserveJoin(pid, mid) {
-    await backend.transaction(`parties/${pid}`, p => {
-      if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว');
-      if (p.members && p.members[mid]) throw new UErr('คุณอยู่ในตี้นี้แล้ว');
-      p.reserves = p.reserves || {}; if (p.reserves[mid]) throw new UErr('คุณลงชื่อสำรองไว้แล้ว');
-      p.reserves[mid] = Date.now(); return p;
-    });
-  },
-  /** take a name off the reserve list: yourself or the opener */
-  async reserveLeave(pid, mid, actorId) {
-    await backend.transaction(`parties/${pid}`, p => {
-      if (!p) throw new UErr('ไม่พบตี้นี้');
-      if (actorId !== mid && !canManage(p, actorId)) throw new UErr('ถอนได้แค่ชื่อตัวเอง');
-      if (p.reserves) delete p.reserves[mid]; return p;
-    });
-  },
-  /** opener moves a reserve into a seat (g = 0 → first free party) · after lock they can't book */
-  async promote(pid, mid, g, actorId) {
-    await backend.transaction('', root => {
-      const p = root.parties && root.parties[pid]; ownerCheck(p, actorId);
-      if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว');
-      if (!p.reserves || !p.reserves[mid]) throw new UErr('คนนี้ไม่ได้อยู่ในรายชื่อสำรอง');
-      const job = jobOfId(root, mid); g = g || freeGroup(p, job, root);
-      if (!g) throw new UErr('ไม่มีที่ว่างสำหรับอาชีพนี้ เพิ่มปาร์ตี้ หรือกด "ลาขาด" คนที่ไม่มาก่อน');
-      const why = seatBlock(root, p, g, job); if (why) throw new UErr(why);
-      p.members = p.members || {}; p.slots = p.slots || {};
-      p.members[mid] = Date.now(); p.slots[mid] = g; delete p.reserves[mid];
-      addLog(root, { type: 'reserve-in', by: actorId, partyId: pid, memberId: mid, name: partyName(pid), g }); return root;
-    });
-  },
-  /** after lock: opener marks someone as not coming → out of the run (no +1, bookings dropped),
-   *  optionally a reserve takes that seat in the same party */
-  async absent(pid, mid, replaceId, actorId) {
+  /** after lock: opener marks someone as not coming → out of the run (no +1, bookings dropped) */
+  async absent(pid, mid, actorId) {
     await backend.transaction('', root => {
       const p = root.parties && root.parties[pid]; ownerCheck(p, actorId);
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว');
       if (!p.locked) throw new UErr('ยังไม่ปิดจอง ใช้ปุ่ม "เอาออก" แทน');
       if (!p.members || !p.members[mid]) throw new UErr('คนนี้ไม่ได้อยู่ในตี้');
       if (mid === p.createdBy) throw new UErr('คนเปิดตี้กดลาขาดตัวเองไม่ได้');
-      const g = groupOf(p, mid), lost = myBookings(p, mid).length;
+      const lost = myBookings(p, mid).length;
       dropMember(p, mid);
-      if (replaceId) {
-        if (!p.reserves || !p.reserves[replaceId]) throw new UErr('คนแทนไม่ได้อยู่ในรายชื่อสำรอง');
-        const why = seatBlock(root, p, g, jobOfId(root, replaceId)); if (why) throw new UErr(`${nameOf(replaceId)} เข้าแทนไม่ได้: ${why}`);
-        p.members[replaceId] = Date.now(); p.slots = p.slots || {}; p.slots[replaceId] = g; delete p.reserves[replaceId];
-      }
-      addLog(root, { type: 'member-absent', by: actorId, partyId: pid, memberId: mid, replaceId: replaceId || null, bookings: lost, name: partyName(pid) }); return root;
+      addLog(root, { type: 'member-absent', by: actorId, partyId: pid, memberId: mid, bookings: lost, name: partyName(pid) }); return root;
     });
   },
 
@@ -928,7 +890,7 @@ const Api = {
       const p = root.parties[pid], m = root.members[mid];
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว จองไม่ได้');
       if (p.locked) throw new UErr('ปิดจองแล้ว (ลงบอสแล้ว)');
-      if (!m) throw new UErr('ไม่พบชื่อคุณ');
+      if (!m || !p.members[mid]) throw new UErr('คุณไม่ได้อยู่ในตี้นี้');
       const e = canBook(root, p, m, itemId); if (!e.ok) throw new UErr(e.reason);
       p.bookings = p.bookings || {}; p.bookings[mid] = p.bookings[mid] || {};
       p.bookings[mid][itemId] = Date.now(); return root;
@@ -953,6 +915,8 @@ const Api = {
       if (!isLive(p)) throw new UErr('ตี้นี้ปิดจองไม่ได้');
       if (p.locked) throw new UErr('ปิดจองไปแล้ว');
       const now = Date.now(); p.locked = { at: now, by: actorId }; p.status = 'started';   // also closes the member list
+      p.bookings = p.bookings || {};
+      wishersFor(root, p).forEach(id => { const w = root.members[id].wish; p.bookings[id] = { [w.itemId]: w.at || now }; });   // ฝากจอง → frozen booking
       addLog(root, { type: 'party-lock', by: actorId, partyId: pid, name: partyName(pid), count: keys(p.members).length, bookings: bookingCount(p) });
       const ids = bookersOf(p, NECK);
       if (ids.length) {
@@ -991,6 +955,11 @@ const Api = {
       Object.entries(after).forEach(([id, v]) => { if (v < 0) throw new UErr(`แต้มของ ${root.members[id].name} ไม่พอหัก`); });
       Object.entries(after).forEach(([id, v]) => { root.members[id].points = v; });
       res.awards.forEach(a => { if (Number(a.itemId) === NECK && root.members[a.memberId]) root.members[a.memberId].gotNecklace = true; });
+      res.awards.forEach(a => {
+        const wm = root.members[a.memberId], w = wm && wm.wish; if (!w || Number(w.itemId) !== Number(a.itemId) || !isRemote(p, a.memberId)) return;
+        delete wm.wish;
+        vals(root.parties).filter(o => o.id !== pid && isLive(o) && isRemote(o, a.memberId) && o.bookings && o.bookings[a.memberId]).forEach(o => { delete o.bookings[a.memberId]; });
+      });
       root.vault = root.vault || {};
       res.toVault.forEach(itemId => { const id = newId('v', 6); root.vault[id] = { id, itemId: Number(itemId), addedAt: Date.now(), fromParty: pid, status: 'open' }; });
       p.status = 'done'; p.doneAt = Date.now();
@@ -1127,6 +1096,19 @@ const Api = {
   },
   /** change your own job · not while you're in a party that isn't recorded yet (seats DK/Bishop + bookings depend on it)
    *  vault requests the new job can't use are dropped */
+  /** ฝากจอง 1 ชิ้น (itemId) or clear it (null) */
+  async setWish(mid, itemId) {
+    await backend.transaction('', root => {
+      const m = root.members && root.members[mid]; if (!m) throw new UErr('ไม่พบชื่อนี้');
+      if (!itemId) { if (!m.wish) throw new UErr('ยังไม่ได้ฝากจอง'); addLog(root, { type: 'wish-clear', by: mid, memberId: mid, itemId: m.wish.itemId }); delete m.wish; return root; }
+      itemId = Number(itemId);
+      if (!ITEM[itemId]) throw new UErr('เลือกของก่อน');
+      if (itemId === NECK) throw new UErr('สร้อยฮอลเทรดไม่ได้ ต้องลงเองถึงจะจองได้');
+      const e = eligibility(root, m, itemId); if (!e.ok) throw new UErr(e.reason);
+      m.wish = { itemId, at: Date.now() };
+      addLog(root, { type: 'wish-set', by: mid, memberId: mid, itemId }); return root;
+    });
+  },
   async changeJob(mid, job) {
     await backend.transaction('', root => {
       const m = root.members && root.members[mid]; if (!m) throw new UErr('ไม่พบชื่อนี้');
@@ -1136,6 +1118,7 @@ const Api = {
       if (live) throw new UErr(`คุณอยู่ใน${partyName(live.id)} ที่ยังไม่จบ · เปลี่ยนอาชีพได้หลังบันทึกผล หรือออกจากตี้ก่อน`);
       let dropped = 0;
       vals(root.vault || {}).forEach(v => { if (v.requests && v.requests[mid] && !jobOk(itemOf(v.itemId), job)) { delete v.requests[mid]; dropped++; } });
+      if (m.wish && !jobOk(itemOf(m.wish.itemId), job)) { delete m.wish; dropped++; }
       addLog(root, { type: 'member-job', by: mid, memberId: mid, from: m.job, to: job, dropped });
       m.job = job; return root;
     });
@@ -1396,6 +1379,7 @@ function viewHome() {
       <button class="btn btn-primary btn-xl btn-block" data-act="new-party">เปิดตี้ใหม่</button>
       <button class="btn btn-outline btn-xl btn-block" data-act="go-me">ดูแต้มของฉัน</button>
     </div>
+    ${me() && wishOf(DB, meId()) ? `<div class="card remote mt row-between"><div>📮 คุณฝากจอง <b>${esc(shortName(wishOf(DB, meId()).itemId))}</b> ไว้</div><button class="btn btn-outline btn-sm" data-act="go-me">ดู / ยกเลิก</button></div>` : ''}
     ${liveHtml}
     <button class="btn btn-outline btn-block mt2" data-act="menu-toggle" aria-expanded="${UI.menuOpen}">${UI.menuOpen ? 'ซ่อนเมนู ▴' : 'เมนูอื่นๆ (กติกา คลังของ ประวัติ) ▾'}</button>
     ${!UI.menuOpen ? '' : `<div class="menu-grid mt">
@@ -1443,24 +1427,20 @@ function viewRules() {
 }
 
 /* ---- item card used in party booking ---- */
-/** someone who isn't playing this run: book 1 item, competes on points with the players */
-function remoteBookHtml(p, m) {
-  const mine = myBookings(p, m.id);
-  let h = `<div class="card remote mt"><div class="row-between"><b class="card-title">📮 ไม่ได้ลงรอบนี้ แต่อยากจอง?</b><span class="stat-chip">จองแล้ว <b>${mine.length}/${REMOTE_MAX}</b> ชิ้น</span></div>
-    <p class="muted">จองได้ ${REMOTE_MAX} ชิ้น · แข่งแต้มกับคนที่ลงเท่ากัน · ไม่ได้ +1 แต้ม · จองสร้อยฮอลไม่ได้ (เทรดไม่ได้) · ถ้าได้ คนเปิดตี้จะเทรดให้ในเกม</p>`;
-  mine.forEach(id => {
-    h += `<div class="list-row row-between"><div class="item" style="grid-template-columns:44px 1fr;align-items:center">${iconHtml(id, true)}<div><b>${esc(shortName(id))}</b> <span class="price">${price(id)} แต้ม</span></div></div>
-      ${p.locked ? '<span class="muted">ปิดจองแล้ว</span>' : `<button class="btn btn-outline-red" data-act="unbook" data-item="${id}">ยกเลิก</button>`}</div>`;
-  });
-  if (p.locked && !mine.length) h += `<p class="note">ปิดจองแล้ว จองเพิ่มไม่ได้</p>`;
-  else if (!mine.length) h += `<p class="note">👇 เลื่อนลงไปที่ "ของทั้งหมด" แล้วกด <b>จองชิ้นนี้</b></p>`;
-  return h + `</div>`;
+/** party page, someone not playing this run: their ฝากจอง (or how to set one) */
+function wishCardHtml(p, m) {
+  const w = wishOf(DB, m.id), counted = myBookings(p, m.id)[0];
+  if (!w) return `<div class="card remote mt"><b class="card-title">📮 ไม่ได้ลงรอบนี้?</b><p class="muted">ฝากจองของไว้ 1 ชิ้นที่หน้า "แต้มของฉัน" · ทุกตี้ที่คุณไม่ได้ลงจะนับคุณเป็นคนจองด้วย (แข่งแต้มเท่ากับคนที่ลง · ไม่ได้ +1)</p><button class="btn btn-outline btn-block" data-act="go-me">ไปฝากจอง</button></div>`;
+  const note = counted ? 'ตี้นี้นับคุณเป็นคนจองด้วย ✓ แข่งแต้มกับคนที่ลง · ถ้าได้ คนเปิดตี้จะเทรดให้ในเกม'
+    : p.locked ? 'ตี้นี้ปิดจองก่อน/ตอนนั้นแต้มคุณไม่พอ เลยไม่ได้นับ' : 'ตอนนี้ยังไม่นับ (แต้มไม่พอ หรืออาชีพใช้ไม่ได้)';
+  return `<div class="card remote mt"><b class="card-title">📮 คุณฝากจอง ${esc(shortName(w.itemId))} ไว้</b><p class="muted">${note}</p></div>`;
 }
 function itemCard(p, it, m) {
   const pr = price(it.id), bookers = bookersOf(p, it.id);
-  const mine = m && myBookings(p, m.id).includes(it.id);
+  const mine = m && myBookings(p, m.id).includes(it.id), isMember = m && p.members[m.id];
   let action;
   if (!m) action = `<button class="btn btn-primary btn-block" data-act="login">เลือกชื่อก่อนจอง</button>`;
+  else if (!isMember) action = mine ? `<button class="btn btn-mine btn-block" disabled>📮 คุณฝากจองชิ้นนี้</button>` : disabledBtn('จองชิ้นนี้', 'คุณไม่ได้อยู่ในตี้นี้');
   else if (mine) action = `<button class="btn btn-mine btn-block" disabled>✓ คุณจองชิ้นนี้</button>` +
     (p.locked ? '<p class="reason">ปิดจองแล้ว ยกเลิกไม่ได้</p>' : `<button class="btn btn-outline-red btn-block mt" data-act="unbook" data-item="${it.id}">ยกเลิกจอง</button>`);
   else { const e = canBook(DB, p, m, it.id); action = e.ok ? `<button class="btn btn-primary btn-block" data-act="book" data-item="${it.id}">จองชิ้นนี้</button><p class="reason ok">✓ แต้มพอ</p>` : disabledBtn('จองชิ้นนี้', e.reason); }
@@ -1472,7 +1452,7 @@ function itemCard(p, it, m) {
   </div><div class="item-action">${action}</div></div></div>`;
 }
 
-const remoteTag = (p, id) => (isRemote(p, id) ? ' <span class="tag-remote">ไม่ได้ลง</span>' : '');
+const remoteTag = (p, id) => (isRemote(p, id) ? ' <span class="tag-remote">ฝากจอง</span>' : '');
 const winnerHtml = (id, note = '') => `<div class="winner"><span>ได้ของ</span><b>${esc(nameOf(id))}</b>${note}</div>`;
 function orderHtml(order, extra = () => '') {
   return `<ol class="order">${order.map((id, i) => `<li class="${i === 0 ? 'first' : ''}"><span class="rank">${i + 1}.</span><span>${esc(nameOf(id))}${extra(id, i)}</span></li>`).join('')}</ol>`;
@@ -1546,25 +1526,8 @@ function rosterHtml(p, m, isOwner) {
     return s + `</div></section>`;
   };
   h += side('up', 'บน', upperIds(p)) + side('down', 'ล่าง', lowerIds(p));
-  return h + (live ? reserveHtml(p, m, isOwner) : '');
+  return h;
 }
-/* ---- รายชื่อสำรอง: sign up when parties are full · opener brings them in when someone drops out ---- */
-function reserveHtml(p, m, isOwner) {
-  const ids = reserveIds(p), inRun = m && p.members[m.id], onList = m && p.reserves[m.id];
-  let h = `<div class="card reserve mt2"><div class="group-head"><div><b>รายชื่อสำรอง</b></div><span class="muted">${ids.length} คน</span></div>
-    <p class="muted">ตี้เต็มแต่อยากลง ลงชื่อไว้ได้ · ถ้ามีคนออกหรือลาขาด คนเปิดตี้จะเลือกคนสำรองเข้าแทน${p.locked ? ' · เข้าหลังปิดจองแล้ว จองของไม่ได้ แต่ได้ +1 แต้ม' : ''}</p>`;
-  if (!ids.length) h += `<div class="seat-empty"><span>ยังไม่มีใครลงชื่อสำรอง</span></div>`;
-  ids.forEach((id, i) => {
-    const mm = DB.members[id], mine = m && id === m.id, acts = [];
-    if (isOwner) acts.push(`<button class="btn btn-outline btn-sm" data-act="promote-who" data-id="${id}">ให้เข้าปาร์ตี้</button>`);
-    if (isOwner || mine) acts.push(`<button class="btn btn-outline-red btn-sm" data-act="reserve-leave" data-id="${id}">${mine ? 'ถอนชื่อ' : 'เอาออกจากสำรอง'}</button>`);
-    h += `<div class="mem ${mine ? 'me' : ''}"><div class="mem-main"><span class="seat-no">ส${i + 1}</span><b>${esc(nameOf(id))}</b> <span class="muted">· ${esc(mm ? mm.job : '')}</span></div>
-      <div class="mem-pts">${mm ? mm.points : 0}<small> แต้ม</small></div>${acts.length ? `<div class="mem-act">${acts.join('')}</div>` : ''}</div>`;
-  });
-  if (!inRun && !onList) h += `<button class="btn btn-outline btn-block mt" data-act="reserve-join">✋ ลงชื่อสำรอง</button>`;
-  return h + `</div>`;
-}
-
 function viewParty(r) {
   const p = DB.parties[r.pid];
   if (!p) return `<h1>ไม่เจอตี้นี้</h1><p class="lead">ตี้นี้อาจถูกยกเลิกไปแล้ว หรือลิงก์ผิด ลองขอลิงก์ใหม่จากคนเปิดตี้</p><button class="btn btn-primary btn-block" data-act="home">กลับหน้าแรก</button>`;
@@ -1591,10 +1554,10 @@ function viewParty(r) {
     else if (!mine.length) h += `<p class="note">👇 เลื่อนลงไปที่ "ของทั้งหมด" แล้วกด <b>จองชิ้นนี้</b> · จองได้จนคนเปิดตี้กดปิดจอง</p>`;
     h += `</div>`;
   } else if (!p.locked) h += freeGroup(p, m ? m.job : '') ? `<div class="join-hint">👇 <b>ยังไม่ได้เข้าตี้</b> · เลือกปาร์ตี้ด้านล่าง แล้วกด <b>"เข้าปาร์ตี้"</b>${m ? ' · เข้าแล้วจองของได้เลย' : ' (จะให้เลือกชื่อก่อน)'}</div>`
-      : `<div class="card red"><b>ไม่มีที่ว่างสำหรับคุณ</b> · ทุกปาร์ตี้เต็ม หรือเหลือแต่ที่ของ Dark Knight / Bishop · ${m && p.reserves[m.id] ? 'คุณอยู่ในรายชื่อสำรองแล้ว' : 'กด "ลงชื่อสำรอง" ท้ายรายชื่อ'} หรือรอคนเปิดตี้เพิ่มปาร์ตี้</div>`;
-  else if (m) h += `<div class="card red"><b>คุณไม่ได้อยู่ในตี้นี้</b> · ปิดจองแล้ว${p.reserves[m.id] ? ' · คุณอยู่ในรายชื่อสำรอง รอคนเปิดตี้เรียก' : ' · อยากลง กด "ลงชื่อสำรอง" ท้ายรายชื่อ'}</div>`;
+      : `<div class="card red"><b>ไม่มีที่ว่างสำหรับคุณ</b> · ทุกปาร์ตี้เต็ม หรือเหลือแต่ที่ของ Dark Knight / Bishop · รอคนเปิดตี้เพิ่มปาร์ตี้ หรือรอคนเปิดตี้เพิ่มปาร์ตี้</div>`;
+  else if (m) h += `<div class="card red"><b>คุณไม่ได้อยู่ในตี้นี้</b> · ปิดจองแล้ว</div>`;
   else h += `<div class="card blue"><b>ถ้าคุณอยู่ในตี้นี้</b> กด "เลือกชื่อ" ด้านบนก่อน</div>`;
-  if (m && !isMember) h += remoteBookHtml(p, m);
+  if (m && !isMember) h += wishCardHtml(p, m);
 
   if (isOwner) {
     const step = (no, title, body, done) => `<div class="step ${done ? 'done' : ''}"><span class="step-no">${done ? '✓' : no}</span><div class="step-main"><div class="step-title">${title}</div>${body}</div></div>`;
@@ -1616,7 +1579,7 @@ function viewParty(r) {
   else h += `<div class="cards-grid">` + booked.map(id => `<div class="card"><div class="item">${iconHtml(id)}<div><div class="item-name">${esc(itemOf(id).name)}</div><span class="price">${price(id)} แต้ม</span></div></div>
       <div class="mt"><b>คนจอง (เรียงตามแต้มตอนนี้):</b>${rankHtml(ptsList(bookersOf(p, id)), m && m.id, x => remoteTag(p, x.id))}</div></div>`).join('') + `</div>`;
   const noBook = memberIds.filter(id => !myBookings(p, id).length);
-  const rb = remoteBookers(p); if (rb.length) h += `<p class="sec-sub">📮 จองแบบไม่ได้ลง: ${rb.map(id => `${esc(nameOf(id))} (${esc(shortName(myBookings(p, id)[0]))})`).join(', ')}</p>`;
+  const rb = remoteBookers(p); if (rb.length) h += `<p class="sec-sub">📮 ฝากจอง (ไม่ได้ลง): ${rb.map(id => `${esc(nameOf(id))} (${esc(shortName(myBookings(p, id)[0]))})`).join(', ')}</p>`;
   if (noBook.length) h += `<p class="sec-sub">ยังไม่จอง: ${noBook.map(id => esc(nameOf(id))).join(', ')}</p>`;
 
 
@@ -1624,7 +1587,7 @@ function viewParty(r) {
 
   // item list
   h += `<h2>ของทั้งหมด</h2>`;
-  const canFilter = !!m;   // non-players can book too (1 item)
+  const canFilter = m && isMember;
   const q = UI.search.trim().toLowerCase();
   const all = ITEMS.filter(it => !q || it.name.toLowerCase().includes(q) || (it.type || '').includes(q));
   const mineOk = canFilter ? all.filter(it => myBookings(p, m.id).includes(it.id) || canBook(DB, p, m, it.id).ok) : all;
@@ -1817,7 +1780,7 @@ function viewResult(r) {
       if (info.declined.length) h += `<div class="row-between mt"><span class="muted">ไม่รับ: ${info.declined.map(id => esc(nameOf(id))).join(', ')}</span><button class="btn btn-outline" data-act="undecline" data-id="${itemId}">ล้าง</button></div>`;
       if (info.tie) h += `<div class="card blue mt" style="margin-bottom:0"><b>แต้มเท่ากัน (${info.tiePts} แต้ม):</b> ${namesOf(info.tie)}
         <button class="btn btn-primary btn-block mt" data-act="tie-roll" data-id="${itemId}">สุ่มว่าใครได้</button><p class="muted">ทุกคนที่เปิดหน้าตี้อยู่จะเห็นตอนสุ่ม</p></div>`;
-      else if (info.winner) h += `<div class="mt">${winnerHtml(info.winner, viaRollNote(info) + (isRemote(p, info.winner) ? ' <span class="tag-remote">ไม่ได้ลง · เทรดให้ในเกม</span>' : ''))}</div>
+      else if (info.winner) h += `<div class="mt">${winnerHtml(info.winner, viaRollNote(info) + (isRemote(p, info.winner) ? ' <span class="tag-remote">ฝากจอง · เทรดให้ในเกม</span>' : ''))}</div>
         <button class="btn btn-outline btn-block mt" data-act="decline" data-id="${itemId}" data-m="${info.winner}">${esc(nameOf(info.winner))} ไม่รับ → ให้คนถัดไป</button>`;
       else if (info.toVault) h += `<p class="mt"><b>ไม่มีใครรับ → เข้าคลัง</b></p>`;
     }
@@ -1860,6 +1823,21 @@ function vaultStatusText(v, mid) {
   if (top && top.tie && top.tie.includes(mid)) return 'แต้มเท่ากับคนอื่น · คนเปิดตี้จะสุ่มตอนมีตี้';
   return 'มีคนแต้มมากกว่า · ถ้าเขาไม่รับ จะถึงคุณ';
 }
+/** ฝากจอง: pick 1 item once; it counts in every running party I'm not playing in, until I win it or cancel */
+function wishSectionHtml(m) {
+  const w = wishOf(DB, m.id);
+  let h = `<h2>📮 ฝากจอง (วันที่ไม่ได้ลง)</h2><div class="card remote"><p class="muted">ฝากไว้ 1 ชิ้น · ทุกตี้ที่คุณไม่ได้ลงจะนับคุณเป็นคนจองด้วย แข่งแต้มเท่ากับคนที่ลง · ไม่ได้ +1 แต้ม · ได้แล้วหายเอง · จองสร้อยฮอลไม่ได้ (เทรดไม่ได้)</p>`;
+  if (w) {
+    const e = eligibility(DB, m, w.itemId);
+    h += `<div class="list-row row-between"><div class="item" style="grid-template-columns:44px 1fr;align-items:center">${iconHtml(w.itemId, true)}<div><b>${esc(shortName(w.itemId))}</b> <span class="price">${price(w.itemId)} แต้ม</span></div></div>
+      <button class="btn btn-outline-red" data-act="wish-clear">ยกเลิก</button></div>${e.ok ? '<p class="reason ok">✓ แต้มพอ · กำลังนับในตี้ที่คุณไม่ได้ลง</p>' : `<p class="reason">ตอนนี้ยังไม่นับ: ${esc(e.reason)}</p>`}`;
+  } else {
+    const opts = ITEMS.filter(it => it.id !== NECK && jobOk(it, m.job)).sort((a, b) => price(b.id) - price(a.id) || a.name.localeCompare(b.name));
+    h += `<label class="big-label" for="wish-item">อยากได้อะไร</label><select id="wish-item"><option value="">เลือกของ</option>${opts.map(it => `<option value="${it.id}" ${price(it.id) > m.points ? 'disabled' : ''}>${esc(it.name)} · ${price(it.id)} แต้ม${price(it.id) > m.points ? ' (แต้มไม่พอ)' : ''}</option>`).join('')}</select>
+      <button class="btn btn-primary btn-block mt" data-act="wish-set">ฝากจอง</button>`;
+  }
+  return h + `</div>`;
+}
 function viewMe() {
   const m = me(); if (!m) return `<h1>แต้มของฉัน</h1><button class="btn btn-primary btn-xl btn-block" data-act="login">เลือกชื่อของฉัน</button>`;
   let h = `<h1>แต้มของฉัน</h1><div class="card stat"><div class="muted">${esc(m.name)} · ${esc(m.job)}</div><div class="stat-num">${m.points}</div><div class="muted">แต้ม</div></div>`;
@@ -1870,6 +1848,7 @@ function viewMe() {
       <label class="big-label mt" for="rejob-in">อาชีพ</label><select id="rejob-in" data-change="rejob">${JOBS.map(j => `<option ${newJob === j ? 'selected' : ''}>${j}</option>`).join('')}</select>
       <p class="note">แต้มและประวัติยังอยู่ครบ · เปลี่ยนอาชีพไม่ได้ระหว่างอยู่ในตี้ที่ยังไม่บันทึกผล</p>
       <div class="mt">${!newName ? disabledBtn('บันทึก', 'ใส่ชื่อก่อน') : !changed ? disabledBtn('บันทึก', 'ยังเหมือนเดิม') : `<button class="btn btn-primary btn-block" data-act="rename-save">บันทึก</button>`}</div></div>`;
+  h += wishSectionHtml(m);
   const reqs = vals(DB.vault).filter(v => v.requests && v.requests[m.id]);
   h += `<h2>ของที่ฉันขอจากคลัง</h2>` + (reqs.length ? reqs.map(v => `<div class="card"><b>${esc(shortName(v.itemId))}</b> · ${price(v.itemId)} แต้ม<div class="muted">${vaultStatusText(v, m.id)}</div></div>`).join('') : '<div class="card">ยังไม่ได้ขอ</div>');
   h += `<button class="btn btn-outline btn-block" data-act="go" data-to="#/vault">ไปที่คลังของ</button>`;
@@ -2050,6 +2029,8 @@ function logText(l) {
     case 'member-absent': return `${nameOf(l.by)} แจ้ง ${nameOf(l.memberId)} ลาขาด ${l.name} (ไม่ได้แต้ม${l.bookings ? ` · ยกเลิกจอง ${l.bookings} ชิ้น` : ''})${l.replaceId ? ` · ${nameOf(l.replaceId)} (สำรอง) เข้าแทน` : ''}`;
     case 'reserve-in': return `${nameOf(l.by)} เอา ${nameOf(l.memberId)} (สำรอง) เข้า${groupName(l.g)} ${l.name}`;
     case 'member-kick': return `${nameOf(l.by)} เอา ${nameOf(l.memberId)} ออกจาก${l.name}`;
+    case 'wish-set': return `${nameOf(l.memberId)} ฝากจอง ${shortName(l.itemId)}`;
+    case 'wish-clear': return `${nameOf(l.memberId)} ยกเลิกฝากจอง ${shortName(l.itemId)}`;
     case 'vault-remove': return `${nameOf(l.by)} (แอดมิน) เอา ${shortName(l.itemId)} ออกจากคลัง${l.requests ? ` (มีคนขอ ${l.requests} คน)` : ''}`;
     case 'retired-purge': return `ล้างของที่เลิกใช้แล้ว${l.vault ? ` · ในคลัง ${l.vault} ชิ้น` : ''}${l.bookings ? ` · ที่จองไว้ ${l.bookings} รายการ` : ''}`;
     case 'vault-add': return `${nameOf(l.by)} (แอดมิน) เพิ่ม ${shortName(l.itemId)}${l.qty > 1 ? ' ×' + l.qty : ''} เข้าคลัง`;
@@ -2274,7 +2255,7 @@ const ACT = {
     const ok = await confirmBox({
       title: `จอง ${esc(shortName(id))}?`, ok: 'จองเลย',
       body: `<div class="item">${iconHtml(id)}<div><div class="item-name">${esc(itemOf(id).name)}</div><span class="price">${price(id)} แต้ม</span></div></div>
-        <p class="mt">จองแล้วจะเป็นชิ้นที่ ${n}/${isRemote(p, m.id) ? REMOTE_MAX : MAX_BOOK} · จองรวม ${total} จาก ${m.points} แต้ม</p>${isRemote(p, m.id) ? '<p class="note">📮 คุณไม่ได้ลงรอบนี้ · แข่งแต้มกับคนที่ลง · ไม่ได้ +1 แต้ม · ถ้าได้ คนเปิดตี้จะเทรดให้ในเกม</p>' : ''}<p class="muted">ตอนนี้ยังไม่หักแต้ม ได้ของจริงถึงจะหัก · หลายคนจอง แต้มมากสุดได้</p>`,
+        <p class="mt">จองแล้วจะเป็นชิ้นที่ ${n}/${MAX_BOOK} · จองรวม ${total} จาก ${m.points} แต้ม</p><p class="muted">ตอนนี้ยังไม่หักแต้ม ได้ของจริงถึงจะหัก · หลายคนจอง แต้มมากสุดได้</p>`,
     });
     if (ok) run(() => Api.book(pid, m.id, id), `จอง${thName(id)}แล้ว ✓`);
   },
@@ -2312,32 +2293,13 @@ const ACT = {
     if (await confirmBox({ title: 'ยกเลิกตี้นี้?', body: `${esc(partyName(pid))} · ${keys(p.members).length} คน<br>ไม่มีใครได้แต้ม${nb ? ` · ของที่จองไว้ ${nb} ชิ้นยกเลิกหมด` : ''}<br><b>ยกเลิกแล้วย้อนกลับไม่ได้</b>`, ok: 'ยกเลิกตี้', okClass: 'btn-danger', cancel: 'ไม่ยกเลิก' }))
       { await run(() => Api.cancel(pid, meId()), 'ยกเลิกตี้แล้ว ✓'); if (!DB.parties[pid]) go('#/'); }
   },
-  'reserve-join': () => { const pid = route().pid; requireMe(() => run(() => Api.reserveJoin(pid, meId()), 'ลงชื่อสำรองแล้ว ✓')); },
-  'reserve-leave': async el => {
-    const pid = route().pid, id = el.dataset.id, mine = id === meId();
-    if (await confirmBox({ title: mine ? 'ถอนชื่อจากรายชื่อสำรอง?' : `เอา ${esc(nameOf(id))} ออกจากรายชื่อสำรอง?`, ok: mine ? 'ถอนชื่อ' : 'เอาออก', okClass: 'btn-danger', cancel: 'ไม่' }))
-      run(() => Api.reserveLeave(pid, id, meId()), 'เอาออกจากสำรองแล้ว ✓');
-  },
-  'promote-who': el => {
-    const p = DB.parties[route().pid], id = el.dataset.id, job = jobOfId(DB, id);
-    const btns = []; groupIds(p).forEach(g => { const n = groupMembers(p, g).length, why = seatBlock(DB, p, g, job);
-      btns.push(`<button class="btn btn-block ${why ? '' : 'btn-outline'}" data-act="promote-to" data-id="${id}" data-g="${g}" ${why ? 'disabled' : ''}>${groupName(g)} (${n}/${GROUP_SIZE})${why ? ' · ' + esc(why.replace(`${groupName(g)} `, '')) : ''}</button>`); });
-    openModal(`<h2>ให้ ${esc(nameOf(id))} (${esc(job)}) เข้าปาร์ตี้ไหน?</h2>${p.locked ? '<p class="note">ปิดจองแล้ว เข้ามาจะจองของไม่ได้ แต่ได้ +1 แต้มตอนจบ</p>' : ''}<div class="stack">${btns.join('')}<p class="note">ถ้าไม่มีที่ว่าง กด "ลาขาด" ที่คนที่ไม่มาก่อน แล้วเลือกคนนี้เข้าแทน</p><button class="btn btn-outline-red btn-block btn-lg" data-act="modal-close">ยกเลิก</button></div>`);
-  },
-  'promote-to': el => { closeModal(); const g = Number(el.dataset.g), id = el.dataset.id; run(() => Api.promote(route().pid, id, g, meId()), `${nameOf(id)} เข้า${groupName(g)} แล้ว ✓`); },
   absent: el => {
-    const p = DB.parties[route().pid], id = el.dataset.id, g = groupOf(p, id), bk = myBookings(p, id);
-    const opts = reserveIds(p).map(r => { const why = seatBlock(DB, p, g, jobOfId(DB, r), id);
-      return `<option value="${r}" ${why ? 'disabled' : ''}>${esc(nameOf(r))} · ${esc(jobOfId(DB, r))}${why ? ' (ที่นั่งไม่ตรงอาชีพ)' : ''}</option>`; }).join('');
+    const p = DB.parties[route().pid], id = el.dataset.id, bk = myBookings(p, id);
     openModal(`<h2>${esc(nameOf(id))} ลาขาด?</h2>
       <p>เอาออกจากตี้ · <b>ไม่ได้ +1 แต้ม</b>${bk.length ? ` · ของที่จองไว้ (${bk.map(x => esc(shortName(x))).join(', ')}) ถูกยกเลิก` : ''}</p>
-      <label class="big-label mt" for="absent-rep">ให้ใครเข้าแทนใน${groupName(g)}</label>
-      <select id="absent-rep"><option value="">ไม่มีคนแทน</option>${opts}</select>
-      ${opts ? '' : '<p class="note">ยังไม่มีใครในรายชื่อสำรอง</p>'}
       <div class="stack mt2"><button class="btn btn-danger btn-block btn-lg" data-act="absent-ok" data-id="${id}">ยืนยัน ลาขาด</button><button class="btn btn-outline btn-block btn-lg" data-act="modal-close">ไม่</button></div>`);
   },
-  'absent-ok': el => { const id = el.dataset.id, rep = modalRoot.querySelector('#absent-rep').value; closeModal();
-    run(() => Api.absent(route().pid, id, rep || null, meId()), rep ? `${nameOf(id)} ลาขาด · ${nameOf(rep)} เข้าแทนแล้ว ✓` : `${nameOf(id)} ลาขาดแล้ว ✓`); },
+  'absent-ok': el => { const id = el.dataset.id; closeModal(); run(() => Api.absent(route().pid, id, meId()), `${nameOf(id)} ลาขาดแล้ว ✓`); },
   kick: async el => {
     const pid = route().pid, id = el.dataset.id;
     if (await confirmBox({ title: `เอา ${esc(nameOf(id))} ออกจากตี้?`, body: 'เขาจะไม่ได้แต้มรอบนี้ ของที่เขาจองจะถูกยกเลิก · ถ้ายังจะลง ให้เขากดเข้าตี้ใหม่ได้ก่อนปิดจอง', ok: 'เอาออก', okClass: 'btn-danger', cancel: 'ไม่เอาออก' }))
@@ -2368,6 +2330,12 @@ const ACT = {
     if (await confirmBox({ title: `${esc(shortName(v.itemId))} → ${esc(mm.name)}?`, body: `บันทึกว่าส่งให้ในเกมแล้ว · เอาออกจากคลัง<br>หัก ${pr} แต้ม: ${mm.points} → <b>${mm.points - pr}</b>${jobOk(itemOf(v.itemId), mm.job) ? '' : `<br>⚠️ ${esc(mm.job)} ใช้ชิ้นนี้ไม่ได้`}`, ok: 'หักแต้ม · ส่งแล้ว', cancel: 'ไม่' }))
       run(() => Api.vaultGive(v.id, mid, meId()), `${mm.name} ได้${thName(v.itemId)} หัก ${pr} แต้มแล้ว ✓`);
   },
+  'wish-set': async () => {
+    const id = Number(document.getElementById('wish-item').value); if (!id) return toast('เลือกของก่อน', 'err');
+    if (await confirmBox({ title: `ฝากจอง ${esc(shortName(id))}?`, body: `${price(id)} แต้ม · ยังไม่หักแต้ม<br>ทุกตี้ที่คุณไม่ได้ลงจะนับคุณเป็นคนจองด้วย · แต้มมากสุดได้ · ได้แล้วหักแต้มและหายเอง`, ok: 'ฝากจอง' }))
+      run(() => Api.setWish(meId(), id), `ฝากจอง${thName(id)}แล้ว ✓`);
+  },
+  'wish-clear': async () => { const w = wishOf(DB, meId()); if (w && await confirmBox({ title: `ยกเลิกฝากจอง ${esc(shortName(w.itemId))}?`, ok: 'ยกเลิก', okClass: 'btn-danger', cancel: 'ไม่ยกเลิก' })) run(() => Api.setWish(meId(), null), 'ยกเลิกฝากจองแล้ว ✓'); },
   'vault-admin-toggle': () => { UI.vaultAdmin = !UI.vaultAdmin; render(); },
   'vault-request': async el => { const v = DB.vault[el.dataset.id]; if (await confirmBox({ title: `ขอ ${esc(shortName(v.itemId))}?`, body: `ราคา ${price(v.itemId)} แต้ม · ตอนนี้ยังไม่หักแต้ม<br>ได้ของตอนมีตี้กำลังเล่น · ถ้ามีคนขอหลายคน แต้มมากสุดได้`, ok: 'ขอเลย' })) run(() => Api.vaultRequest(v.id, meId()), `ขอ${thName(v.itemId)}แล้ว ✓`); },
   'vault-cancel': async el => { const v = DB.vault[el.dataset.id]; if (await confirmBox({ title: `ยกเลิกที่ขอ ${esc(shortName(v.itemId))}?`, ok: 'ยกเลิกที่ขอ', okClass: 'btn-danger', cancel: 'ไม่ยกเลิก' })) run(() => Api.vaultCancel(v.id, meId()), 'ยกเลิกแล้ว ✓'); },
@@ -2442,13 +2410,14 @@ function normalize(snap) {
   ['members', 'parties', 'vault', 'log', 'prices', 'cancelled'].forEach(k => { d[k] = d[k] || {}; });
   let retired = 0;
   vals(d.parties).forEach(p => {
-    p.members = p.members || {}; p.bookings = p.bookings || {}; p.tieRolls = p.tieRolls || {}; p.slots = p.slots || {}; p.groupCount = p.groupCount || 1; p.leaders = p.leaders || {}; p.reserves = p.reserves || {};
+    p.members = p.members || {}; p.bookings = p.bookings || {}; p.tieRolls = p.tieRolls || {}; p.slots = p.slots || {}; p.groupCount = p.groupCount || 1; p.leaders = p.leaders || {};
     keys(p.bookings).forEach(mid => { const b = p.bookings[mid]; if (b == null || typeof b !== 'object') p.bookings[mid] = b == null ? {} : { [b]: 0 }; });   // old 1-item shape
     if (isLive(p)) vals(p.bookings).forEach(b => keys(b).forEach(id => { if (!ITEM[id]) { delete b[id]; retired++; } }));   // item removed from the list
     vals(p.tieRolls).forEach(r => { r.order = r.order || []; r.pool = r.pool || []; r.points = r.points || {}; });
     if (p.neckOrder) { p.neckOrder.order = p.neckOrder.order || []; p.neckOrder.points = p.neckOrder.points || {}; }
     if (p.result) ['awards', 'toVault', 'finishers'].forEach(k => { p.result[k] = p.result[k] || []; }), ['pointsBefore', 'pointsAfter'].forEach(k => { p.result[k] = p.result[k] || {}; });
   });
+  vals(d.parties).filter(p => isLive(p) && !p.locked).forEach(p => wishersFor(d, p).forEach(id => { p.bookings[id] = { [d.members[id].wish.itemId]: d.members[id].wish.at || 0 }; }));   // ฝากจอง (view only; frozen at lock)
   keys(d.vault).forEach(k => { if (!ITEM[d.vault[k].itemId]) { delete d.vault[k]; retired++; } });
   d._retired = retired;
   vals(d.vault).forEach(v => { v.requests = v.requests || {}; v.rolls = v.rolls || {}; vals(v.rolls).forEach(r => { r.order = r.order || []; r.pool = r.pool || []; r.points = r.points || {}; }); });
