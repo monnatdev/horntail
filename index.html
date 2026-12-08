@@ -322,12 +322,6 @@ tr.tap:hover td{background:var(--blue-l)}
 /* party groups */
 .groups{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(290px,1fr));align-items:start;margin-bottom:12px}
 .groups .card{margin:0}
-.side{border:2px solid var(--blue-b);border-radius:18px;padding:10px 12px 12px;background:var(--blue-l)}
-.side-down{border-color:var(--amber-b);background:var(--amber-l)}
-.side-head{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:10px}
-.side-badge{font-weight:800;font-size:18px;color:var(--blue-t)}
-.side-down .side-badge{color:var(--amber-t)}
-.side .groups{margin-bottom:0}
 .cards-grid{display:grid;gap:12px;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));align-items:start;margin-bottom:12px}
 .cards-grid>.card{margin:0}
 .cards-grid .item-row{grid-template-columns:48px 1fr}
@@ -590,16 +584,17 @@ const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
 const groupOf = (p, mid) => (p.slots && p.slots[mid]) || 1;
 const groupMembers = (p, g) => keys(p.members).filter(id => groupOf(p, id) === g).sort((a, b) => p.members[a] - p.members[b]);
-// ตี้บน = in-game parties 1–5 (p.groupCount), ตี้ล่าง = 6–10 (p.lowerCount) · old data: groupCount > 5 means the extras are ล่าง
+// in-game parties 1–5 (p.groupCount) in one list · old runs also had ตี้ล่าง 6–10 (p.lowerCount, or groupCount > 5):
+// those only still show while someone sits in them, so nobody is lost and nobody new lands there
 const SIDE_MAX = 5;
 const upperCount = p => Math.min(p.groupCount || 1, SIDE_MAX);
 const lowerCount = p => (p.lowerCount != null ? p.lowerCount : Math.max(0, (p.groupCount || 1) - SIDE_MAX));
 const upperIds = p => Array.from({ length: upperCount(p) }, (_, i) => i + 1);
-const lowerIds = p => Array.from({ length: lowerCount(p) }, (_, i) => SIDE_MAX + i + 1);
+const lowerIds = p => Array.from({ length: lowerCount(p) }, (_, i) => SIDE_MAX + i + 1).filter(g => groupMembers(p, g).length);
 const groupIds = p => [...upperIds(p), ...lowerIds(p)];
 const hasGroup = (p, g) => groupIds(p).includes(Number(g));
 const groupCount = p => groupIds(p).length;
-const groupName = g => (g > SIDE_MAX ? `ล่าง · ปาร์ตี้ ${g - SIDE_MAX}` : `บน · ปาร์ตี้ ${g}`);
+const groupName = g => `ปาร์ตี้ ${g}`;
 /** take someone out of the run (kick before lock / absent after lock): seat, leader, bookings, necklace order */
 function dropMember(p, mid) {
   dropLeader(p, mid); delete p.members[mid]; if (p.slots) delete p.slots[mid]; if (p.bookings) delete p.bookings[mid];
@@ -759,7 +754,7 @@ const Api = {
       let n = 1; while (used.has(n) || (all[`party-${day}-${n}`] && all[`party-${day}-${n}`].status !== 'cancelled')) n++;
       id = `party-${day}-${n}`;
       const own = vals(all).filter(x => x.createdBy === mid && x.status !== 'cancelled' && partyDay(x) === day).length + 1;   // รอบที่ of this opener today
-      all[id] = { id, ownRound: own, createdAt: now, createdBy: mid, status: 'started', startedAt: now, members: { [mid]: now }, slots: { [mid]: 1 }, groupCount: 1, lowerCount: 1, ...(time ? { time } : {}), ...(note ? { note } : {}) };   // join + book right away
+      all[id] = { id, ownRound: own, createdAt: now, createdBy: mid, status: 'started', startedAt: now, members: { [mid]: now }, slots: { [mid]: 1 }, groupCount: 1, lowerCount: 0, ...(time ? { time } : {}), ...(note ? { note } : {}) };   // join + book right away
       addLog(root, { type: 'party-open', by: mid, partyId: id, name: `${partyDate(day)} · ${nameOf(mid)} รอบที่ ${own}` });
       return root;
     });
@@ -853,22 +848,22 @@ const Api = {
       return p;
     });
   },
-  /** side: 'up' (ตี้บน) | 'down' (ตี้ล่าง) · max SIDE_MAX each */
+  /** one list, max SIDE_MAX in-game parties (side 'down' only exists in old runs) */
   async addGroup(pid, actorId, side = 'up') {
     await backend.transaction(`parties/${pid}`, p => {
       ownerCheck(p, actorId);
       if (p.status !== 'open' && p.status !== 'started') throw new UErr('ตี้นี้จบแล้ว');
       const up = upperCount(p), low = lowerCount(p), down = side === 'down';
-      if ((down ? low : up) >= SIDE_MAX) throw new UErr(`ตี้${down ? 'ล่าง' : 'บน'}มีได้สูงสุด ${SIDE_MAX} ปาร์ตี้`);
+      if (down) throw new UErr('ไม่มีตี้ล่างแล้ว'); if (up >= SIDE_MAX) throw new UErr(`มีได้สูงสุด ${SIDE_MAX} ปาร์ตี้`);
       p.groupCount = up + (down ? 0 : 1); p.lowerCount = low + (down ? 1 : 0); return p;
     });
   },
-  /** only the last party of that side, and only when it's empty · ตี้บน keeps at least 1 */
+  /** only the last party, and only when it's empty · keeps at least 1 */
   async removeGroup(pid, actorId, side = 'up') {
     await backend.transaction(`parties/${pid}`, p => {
       ownerCheck(p, actorId);
       const up = upperCount(p), low = lowerCount(p), down = side === 'down', g = down ? SIDE_MAX + low : up;
-      if (down ? low < 1 : up <= 1) throw new UErr(down ? 'ตี้ล่างไม่มีปาร์ตี้ให้ลบ' : 'ตี้บนต้องมีอย่างน้อย 1 ปาร์ตี้');
+      if (down ? low < 1 : up <= 1) throw new UErr(down ? 'ไม่มีปาร์ตี้ให้ลบ' : 'ต้องมีอย่างน้อย 1 ปาร์ตี้');
       if (groupMembers(p, g).length) throw new UErr(`${groupName(g)} ยังมีคนอยู่ ย้ายออกก่อน`);
       if (p.leaders) delete p.leaders['g' + g];
       p.groupCount = up - (down ? 0 : 1); p.lowerCount = low - (down ? 1 : 0); return p;
@@ -1565,16 +1560,11 @@ function rosterHtml(p, m, isOwner) {
     if (isOwner && live && isLast && canRemove && !ids.length) h += `<button class="btn btn-outline-red btn-block mt" data-act="group-remove" data-side="${g > SIDE_MAX ? 'down' : 'up'}">ลบ${groupName(g)}</button>`;
     return h + `</div>`;
   };
-  // ตี้บน / ตี้ล่าง: separate boxes · moving works across both
-  const side = (key, title, gs) => {
-    if (!gs.length && !(isOwner && live)) return '';
-    let s = `<section class="side side-${key} mt2"><div class="side-head"><span class="side-badge">${key === 'up' ? '⬆️ ตี้บน' : '⬇️ ตี้ล่าง'}</span><span class="muted">${gs.length}/${SIDE_MAX} ปาร์ตี้ · ${gs.reduce((a, g) => a + groupMembers(p, g).length, 0)} คน</span></div><div class="groups">`;
-    gs.forEach((g, i) => { s += groupCard(g, i === gs.length - 1, key === 'down' || gs.length > 1); });
-    if (!gs.length) s += `<p class="muted">ยังไม่มีปาร์ตี้${title}</p>`;
-    if (isOwner && live && gs.length < SIDE_MAX) s += `<button class="add-tile" data-act="group-add" data-side="${key}">+ เพิ่มปาร์ตี้${title}<br>(${gs.length}/${SIDE_MAX})</button>`;
-    return s + `</div></section>`;
-  };
-  h += side('up', 'บน', upperIds(p)) + side('down', 'ล่าง', lowerIds(p));
+  // one list of in-game parties (max SIDE_MAX) · old runs may still show a leftover ตี้ล่าง party at the end while someone is in it
+  const ups = upperIds(p);
+  h += `<div class="groups mt2">` + ups.map((g, i) => groupCard(g, i === ups.length - 1, ups.length > 1)).join('') + lowerIds(p).map(g => groupCard(g, false, false)).join('');
+  if (isOwner && live && ups.length < SIDE_MAX) h += `<button class="add-tile" data-act="group-add" data-side="up">+ เพิ่มปาร์ตี้<br>(${ups.length}/${SIDE_MAX})</button>`;
+  h += `</div>`;
   return h;
 }
 /** just-for-fun picture on parties opened by certain people (matched by display name) */
@@ -2328,7 +2318,7 @@ const ACT = {
     openModal(`<h2>ย้าย ${esc(nameOf(id))} ไปปาร์ตี้ไหน?</h2><div class="stack">${btns.join('')}<button class="btn btn-outline-red btn-block btn-lg" data-act="modal-close">ยกเลิก</button></div>`);
   },
   'move-to': el => { closeModal(); const g = Number(el.dataset.g); run(() => Api.move(route().pid, el.dataset.id, g, meId()), `ย้าย ${nameOf(el.dataset.id)} ไป${groupName(g)} แล้ว ✓`); },
-  'group-add': el => run(() => Api.addGroup(route().pid, meId(), el.dataset.side), `เพิ่มปาร์ตี้${el.dataset.side === 'down' ? 'ล่าง' : 'บน'}แล้ว ✓`),
+  'group-add': el => run(() => Api.addGroup(route().pid, meId(), el.dataset.side), 'เพิ่มปาร์ตี้แล้ว ✓'),
   'group-remove': el => run(() => Api.removeGroup(route().pid, meId(), el.dataset.side), 'ลบปาร์ตี้แล้ว ✓'),
   leave: async () => { const pid = route().pid; if (await confirmBox({ title: 'ออกจากตี้นี้?', ok: 'ออกจากตี้', okClass: 'btn-danger', cancel: 'ไม่ออก' })) run(() => Api.leave(pid, meId()), 'ออกจากตี้แล้ว ✓'); },
   'copy-link': () => copyText(partyLink(route().pid)),
