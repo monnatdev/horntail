@@ -586,7 +586,6 @@ const isRemote = (p, mid) => !!mid && !(p.members && p.members[mid]);
 const wishOf = (db, mid) => (db.members && db.members[mid] && db.members[mid].wish) || null;
 /** members whose wish applies to this party right now (not playing, job ok, enough points) */
 const wishersFor = (db, p) => keys(db.members || {}).filter(id => { const w = wishOf(db, id); return w && bookable(w.itemId) && isRemote(p, id) && eligibility(db, db.members[id], w.itemId).ok; });
-const remoteBookers = p => keys(p.bookings || {}).filter(id => isRemote(p, id) && myBookings(p, id).length);
 const GROUP_SIZE = 6, MAX_GROUPS = 10;   // in-game parties inside one run (loot/points are shared by the whole run)
 const isLive = p => !!p && (p.status === 'open' || p.status === 'started');
 const groupOf = (p, mid) => (p.slots && p.slots[mid]) || 1;
@@ -769,7 +768,9 @@ const Api = {
 
   /** g = which in-game party (0 = first one with a free seat) */
   async join(pid, mid, g = 0, lead = false) {
+    let wished = null;
     await backend.transaction('', root => {
+      wished = null;
       const p = root.parties && root.parties[pid], job = jobOfId(root, mid);
       if (!p) throw new UErr('ไม่พบตี้นี้');
       if (!isLive(p)) throw new UErr('ตี้นี้จบแล้ว'); if (p.locked) throw new UErr('ปิดจองแล้ว เข้าตี้ไม่ได้');
@@ -781,8 +782,15 @@ const Api = {
       const why = seatBlock(root, p, g, job); if (why) throw new UErr(why);
       p.members[mid] = Date.now(); p.slots[mid] = g;
       if (lead && !leaderOf(p, g)) { p.leaders = p.leaders || {}; p.leaders['g' + g] = mid; }
+      // ฝากจอง → becomes a normal booking here once you play in this party (kept for other parties until you win it)
+      const m = root.members && root.members[mid], w = m && m.wish;
+      if (w && canBook(root, p, m, w.itemId).ok) {
+        p.bookings = p.bookings || {}; p.bookings[mid] = p.bookings[mid] || {};
+        p.bookings[mid][w.itemId] = w.at || Date.now(); wished = Number(w.itemId);
+      }
       return root;
     });
+    return wished;
   },
 
   /** move to another in-game party: yourself before start, the opener any time before the result */
@@ -987,7 +995,7 @@ const Api = {
       Object.entries(after).forEach(([id, v]) => { root.members[id].points = v; });
       res.awards.forEach(a => { if (Number(a.itemId) === NECK && root.members[a.memberId]) root.members[a.memberId].gotNecklace = true; });
       res.awards.forEach(a => {
-        const wm = root.members[a.memberId], w = wm && wm.wish; if (!w || Number(w.itemId) !== Number(a.itemId) || !isRemote(p, a.memberId)) return;
+        const wm = root.members[a.memberId], w = wm && wm.wish; if (!w || Number(w.itemId) !== Number(a.itemId)) return;
         delete wm.wish;
         vals(root.parties).filter(o => o.id !== pid && isLive(o) && isRemote(o, a.memberId) && o.bookings && o.bookings[a.memberId]).forEach(o => { delete o.bookings[a.memberId]; });
       });
@@ -1626,9 +1634,6 @@ function viewParty(r) {
   if (!booked.length) h += `<div class="card">ยังไม่มีใครจอง</div>`;
   else h += `<div class="cards-grid">` + booked.map(id => `<div class="card"><div class="item">${iconHtml(id)}<div><div class="item-name">${esc(itemOf(id).name)}</div><span class="price">${price(id)} แต้ม</span></div></div>
       <div class="mt"><b>คนจอง (เรียงตามแต้มตอนนี้):</b>${rankHtml(ptsList(bookersOf(p, id)), m && m.id, x => remoteTag(p, x.id))}</div></div>`).join('') + `</div>`;
-  const noBook = memberIds.filter(id => !myBookings(p, id).length);
-  const rb = remoteBookers(p); if (rb.length) h += `<p class="sec-sub">📮 ฝากจอง (ไม่ได้ลง): ${rb.map(id => `${esc(nameOf(id))} (${esc(shortName(myBookings(p, id)[0]))})`).join(', ')}</p>`;
-  if (noBook.length) h += `<p class="sec-sub">ยังไม่จอง: ${noBook.map(id => esc(nameOf(id))).join(', ')}</p>`;
 
 
   h += vaultSectionHtml(p, isOwner) + deliveredHtml(p);
@@ -2306,7 +2311,7 @@ const ACT = {
       if (target && !leaderOf(p, target)) {   // nobody leads that in-game party yet → offer it
         lead = await confirmBox({ title: `เข้า${groupName(target)}`, body: 'ปาร์ตี้นี้ยังไม่มี <b>หัวตี้ย่อย</b> (คนที่คนเปิดตี้ติดต่อแทนทั้งปาร์ตี้ เช่น ชวนเข้าปาร์ตี้ในเกม)<br>อยากเป็นไหม?', ok: '👑 เข้าเป็นหัวตี้ย่อย', okClass: 'btn-primary', cancel: 'เข้าเป็นสมาชิก' });
       }
-      await run(() => Api.join(pid, meId(), g, lead), () => `เข้า${groupName(groupOf(DB.parties[pid], meId()))} แล้ว ✓`);
+      await run(() => Api.join(pid, meId(), g, lead), w => `เข้า${groupName(groupOf(DB.parties[pid], meId()))} แล้ว ✓${w ? ` · จอง ${shortName(w)} ที่ฝากไว้ให้แล้ว` : ''}`);
       // stay where you were (no jump to the top) · after the name/PIN screen, bring your own row into view
       if (location.hash !== '#' + pid) location.hash = '#' + pid; else render();
       if (viaLogin) setTimeout(() => { const row = document.querySelector('.mem.me'); if (row) row.scrollIntoView({ block: 'center' }); }, 0);
