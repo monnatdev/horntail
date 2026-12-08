@@ -1570,7 +1570,7 @@ function rosterHtml(p, m, isOwner) {
   return h;
 }
 /** just-for-fun picture on parties opened by certain people (matched by display name) */
-const OPENER_MEMES = { 'มาย': 'img/opener-may.webp', 'รัก': 'img/opener-rak.webp', 'ปาม': 'img/opener-pam.png' };
+const OPENER_MEMES = { 'มาย': 'img/opener-may.webp', 'รัก': 'img/opener-rak.webp', 'ปาม': 'img/opener-pam.webp', 'ฟา': 'img/opener-fa.png' };
 const openerMemeSrc = mid => (mid && OPENER_MEMES[String(nameOf(mid) || '').trim()]) || '';
 function openerMemeHtml(p) {
   const src = !p.imported && openerMemeSrc(p.createdBy);
