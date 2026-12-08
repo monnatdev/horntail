@@ -1570,7 +1570,7 @@ function rosterHtml(p, m, isOwner) {
   return h;
 }
 /** just-for-fun picture on parties opened by certain people (matched by display name) */
-const OPENER_MEMES = { 'มาย': 'img/opener-may.webp', 'รัก': 'img/opener-rak.webp' };
+const OPENER_MEMES = { 'มาย': 'img/opener-may.webp', 'รัก': 'img/opener-rak.webp', 'ปาม': 'img/opener-pam.png' };
 const openerMemeSrc = mid => (mid && OPENER_MEMES[String(nameOf(mid) || '').trim()]) || '';
 function openerMemeHtml(p) {
   const src = !p.imported && openerMemeSrc(p.createdBy);
@@ -2299,14 +2299,18 @@ const ACT = {
     };
   }),
   join: el => {
-    const pid = route().pid, g = Number(el.dataset.g || 0);
+    const pid = route().pid, g = Number(el.dataset.g || 0), viaLogin = !me();
     requireMe(async () => {
       const p = DB.parties[pid]; if (p && p.members[meId()]) return render();
       const target = g || freeGroup(p, me().job); let lead = false;
       if (target && !leaderOf(p, target)) {   // nobody leads that in-game party yet → offer it
         lead = await confirmBox({ title: `เข้า${groupName(target)}`, body: 'ปาร์ตี้นี้ยังไม่มี <b>หัวตี้ย่อย</b> (คนที่คนเปิดตี้ติดต่อแทนทั้งปาร์ตี้ เช่น ชวนเข้าปาร์ตี้ในเกม)<br>อยากเป็นไหม?', ok: '👑 เข้าเป็นหัวตี้ย่อย', okClass: 'btn-primary', cancel: 'เข้าเป็นสมาชิก' });
       }
-      await run(() => Api.join(pid, meId(), g, lead), () => `เข้า${groupName(groupOf(DB.parties[pid], meId()))} แล้ว ✓`); go('#' + pid); });
+      await run(() => Api.join(pid, meId(), g, lead), () => `เข้า${groupName(groupOf(DB.parties[pid], meId()))} แล้ว ✓`);
+      // stay where you were (no jump to the top) · after the name/PIN screen, bring your own row into view
+      if (location.hash !== '#' + pid) location.hash = '#' + pid; else render();
+      if (viaLogin) setTimeout(() => { const row = document.querySelector('.mem.me'); if (row) row.scrollIntoView({ block: 'center' }); }, 0);
+    });
   },
   'lead-me': el => run(() => Api.setLeader(route().pid, Number(el.dataset.g), meId(), meId()), 'คุณเป็นหัวตี้ย่อยแล้ว 👑'),
   'lead-set': el => run(() => Api.setLeader(route().pid, Number(el.dataset.g), el.dataset.id, meId()), `ตั้ง ${nameOf(el.dataset.id)} เป็นหัวตี้ย่อยแล้ว 👑`),
