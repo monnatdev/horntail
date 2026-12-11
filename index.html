@@ -123,6 +123,9 @@ main h2::before{content:'';flex:none;width:4px;height:18px;border-radius:2px;bac
 .step .note{margin:6px 0 0}
 .tag-remote{display:inline-block;margin-left:4px;padding:0 7px;border-radius:999px;background:var(--amber-l);color:var(--amber-t);border:1px solid var(--amber-b);font-size:12px;font-weight:700;vertical-align:1px}
 .card.wish-banner{margin:18px 0 6px}
+.card.week-check{margin:18px 0 6px}
+.card.week-check a{color:inherit}
+.card.week-check summary{cursor:pointer;padding:4px 0}
 /* one box per opener: colored frame + header bar, the opener's rounds inside */
 .opener-group{--oc:#4f7cff;border:2px solid var(--oc);border-radius:18px;margin:0 0 18px;overflow:hidden;background:color-mix(in srgb,var(--oc) 6%,var(--bg))}
 .opener-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:10px 14px;background:color-mix(in srgb,var(--oc) 22%,var(--surface));border-bottom:2px solid var(--oc);font-size:15px;color:var(--heading)}
@@ -1424,6 +1427,7 @@ function viewHome() {
       <button class="btn btn-outline btn-xl btn-block" data-act="go-me">ดูแต้มของฉัน</button>
     </div>
     ${me() && wishOf(DB, meId()) ? `<div class="card remote wish-banner row-between"><div>📮 คุณฝากจอง <b>${esc(shortName(wishOf(DB, meId()).itemId))}</b> ไว้</div><button class="btn btn-outline btn-sm" data-act="go-me">ดู / ยกเลิก</button></div>` : ''}
+    ${weekCheckHtml()}
     ${liveHtml}
     <button class="btn btn-outline btn-block mt2" data-act="menu-toggle" aria-expanded="${UI.menuOpen}">${UI.menuOpen ? 'ซ่อนเมนู ▴' : 'เมนูอื่นๆ (กติกา คลังของ ประวัติ) ▾'}</button>
     ${!UI.menuOpen ? '' : `<div class="menu-grid mt">
@@ -2030,6 +2034,27 @@ function vaultGroupStatus(copies, mid) {
 }
 
 /* ---- history ---- */
+/** admin check: Horntail runs at most 10 times a week (Mon–Sun, by play day), so more than 10 points earned
+ *  from finished parties in one week means something was recorded wrong. weeksBack 0 = this week, 1 = last week */
+const WEEK_MAX_RUNS = 10;
+const weekStart = dayKey => { const d = dayDate(dayKey); d.setDate(d.getDate() - (d.getDay() + 6) % 7); return ymd(d.getTime()); };
+function weeklyOverruns(weeksBack) {
+  const d = dayDate(gameDay(Date.now())); d.setDate(d.getDate() - 7 * weeksBack);
+  const wk = weekStart(ymd(d.getTime())), per = {};
+  vals(DB.parties).filter(p => p.status === 'done' && weekStart(partyDay(p)) === wk).forEach(p => {
+    ((p.result && p.result.finishers) || keys(p.members || {})).forEach(id => { (per[id] = per[id] || []).push(p.id); });
+  });
+  return { wk, list: keys(per).filter(id => per[id].length > WEEK_MAX_RUNS).map(id => ({ id, parties: per[id].sort() })).sort((a, b) => b.parties.length - a.parties.length) };
+}
+function weekCheckHtml() {
+  if (!me() || !isAdmin(meId())) return '';
+  const weeks = [0, 1].map(weeksBack => ({ weeksBack, ...weeklyOverruns(weeksBack) })).filter(w => w.list.length);
+  if (!weeks.length) return '';
+  const range = wk => { const a = dayDate(wk), b = new Date(a); b.setDate(b.getDate() + 6); const f = x => x.toLocaleDateString('th-TH', { day: 'numeric', month: 'short' }); return `${f(a)} – ${f(b)}`; };
+  return `<div class="card red week-check"><b class="card-title">⚠️ แต้มเกิน ${WEEK_MAX_RUNS} ต่อสัปดาห์ · ช่วยเช็คหน่อย</b><p class="muted">บอสลงได้ไม่เกิน ${WEEK_MAX_RUNS} รอบต่อสัปดาห์ ถ้าเกินแปลว่าน่าจะบันทึกผลผิด · เห็นเฉพาะแอดมิน</p>` +
+    weeks.map(w => `<div class="mt"><b>${w.weeksBack ? 'สัปดาห์ที่แล้ว' : 'สัปดาห์นี้'}</b> <span class="muted">(จ.–อา. ${range(w.wk)})</span>` +
+      w.list.map(x => `<div class="list-row"><div><b>${esc(nameOf(x.id))}</b> ได้ <b>+${x.parties.length}</b> แต้ม จาก ${x.parties.length} ตี้<details class="muted"><summary>ดูตี้ที่ได้แต้ม</summary>${x.parties.map(pid => `<div><a href="#${pid}">${esc(partyName(pid))}</a></div>`).join('')}</details></div></div>`).join('') + `</div>`).join('') + `</div>`;
+}
 function viewHistory() {
   const done = vals(DB.parties).filter(p => p.status === 'done').sort((a, b) => partyDay(b).localeCompare(partyDay(a)) || (b.doneAt || 0) - (a.doneAt || 0));
   const legacy = vals(DB.parties).filter(p => p.status === 'cancelled').map(p => ({ id: p.id, partyId: p.id, name: partyName(p.id), day: partyDay(p), createdAt: p.createdAt, createdBy: p.createdBy, cancelledAt: p.cancelledAt || p.createdAt, members: p.members || {}, time: p.time, note: p.note, bookings: bookingCount(p) }));
